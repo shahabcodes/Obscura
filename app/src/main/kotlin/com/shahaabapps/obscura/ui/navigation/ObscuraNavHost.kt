@@ -187,13 +187,15 @@ fun ObscuraNavHost(
                 ViewerScreen(
                     viewModel = hiltViewModel(),
                     startId = entry.arguments?.getString("id").orEmpty(),
-                    onBack = { navController.popBackStack() },
+                    // Only from the viewer itself: when the vault locks its photos vanish, and a
+                    // late "nothing left, go back" must not pop the lock screen that replaced it.
+                    onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
                     onReel = { id -> navController.navigate("${Routes.REEL}/$id") },
                     onPlay = { id -> navController.navigate("${Routes.VIDEO}/$id") },
                 )
             }
             composable("${Routes.VIDEO}/{id}") { entry ->
-                VideoPlayerScreen(hiltViewModel(), entry.arguments?.getString("id").orEmpty(), onBack = { navController.popBackStack() })
+                VideoPlayerScreen(hiltViewModel(), entry.arguments?.getString("id").orEmpty(), onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() })
             }
             composable(Routes.AUDIO) {
                 AudioScreen(hiltViewModel(), onBack = { navController.popBackStack() }, onImport = { navController.navigateToTab(Routes.IMPORT) })

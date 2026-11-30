@@ -10,7 +10,6 @@ import androidx.room.withTransaction
 import com.shahaabapps.obscura.export.ExportManager
 import com.shahaabapps.obscura.export.ExportProgress
 import com.shahaabapps.obscura.export.ShareGrants
-import com.shahaabapps.obscura.export.shareIntent
 import com.shahaabapps.obscura.ui.components.MAX_ANIMATED_BYTES
 import com.shahaabapps.obscura.vault.AutoLock
 import com.shahaabapps.obscura.vault.BULK_CHUNK
@@ -243,7 +242,7 @@ class GalleryViewModel @Inject constructor(
     fun dismissExport() = exportManager.reset()
 
     /** A chooser that hands [files] to one app through links that die when the vault locks. */
-    fun share(files: List<VaultFile>): Intent = shareIntent(shareGrants.grant(files), files)
+    fun share(files: List<VaultFile>): Intent = shareGrants.intent(files)
 
     override fun onCleared() = endPicking()
 

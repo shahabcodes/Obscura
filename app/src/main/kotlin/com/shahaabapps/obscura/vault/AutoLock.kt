@@ -20,7 +20,10 @@ import javax.inject.Singleton
  * and immediately when the screen turns off.
  *
  * Long-running work that needs the keys (an import of thousands of files) can [hold] the
- * vault open; a lock requested meanwhile happens as soon as the last hold is released.
+ * vault open; a lock requested meanwhile happens as soon as the last hold is released. A
+ * [holdBriefly] (a share, giving the receiving app time to read) only puts off the background
+ * timer: the screen turning off still locks at once, and so does coming back to Obscura after
+ * the delay has run out, rather than later in the user's face.
  * All methods run on the main thread.
  */
 @Singleton
@@ -32,7 +35,11 @@ class AutoLock @Inject constructor(
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences("obscura.settings", Context.MODE_PRIVATE)
     private var holds = 0
+    private var briefHolds = 0
     private var lockPending = false
+
+    /** The lock owed is one brief holds don't delay (screen off, or back after the delay). */
+    private var pendingFromScreen = false
     private val lockNow = Runnable { requestLock() }
 
     /** When the app last left the screen, on the clock that keeps running in deep sleep. */
@@ -52,7 +59,7 @@ class AutoLock @Inject constructor(
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             screenWentOff = true
-            requestLock()
+            requestLock(screen = true)
         }
     }
 
@@ -71,7 +78,19 @@ class AutoLock @Inject constructor(
 
     fun release() = onMain {
         holds = (holds - 1).coerceAtLeast(0)
-        if (holds == 0 && lockPending) lockAndClear()
+        lockIfFree()
+    }
+
+    /** Keeps the vault unlocked in the background until [releaseBriefly], but not with the screen off. */
+    fun holdBriefly() = onMain { briefHolds++ }
+
+    fun releaseBriefly() = onMain {
+        briefHolds = (briefHolds - 1).coerceAtLeast(0)
+        lockIfFree()
+    }
+
+    private fun lockIfFree() {
+        if (lockPending && holds == 0 && (briefHolds == 0 || pendingFromScreen)) lockAndClear()
     }
 
     /** True while a lock was requested but is waiting for work to finish. */
@@ -89,9 +108,11 @@ class AutoLock @Inject constructor(
         // (a system picker, say) Android can freeze this process, so neither the timer above nor
         // the screen-off broadcast is guaranteed to have run: check the clock on the way back.
         // A lock that is only waiting for work to finish (lockPending) is left alone.
-        if (screenWentOff || slept || away >= delayMs) {
+        // A share's brief hold only covers the time away: back on screen, a lock that is due
+        // happens now, not when the hold runs out while the user is in the middle of something.
+        if (screenWentOff || slept || away >= delayMs || (lockPending && holds == 0)) {
             screenWentOff = false
-            requestLock()
+            requestLock(screen = true)
         }
     }
 
@@ -102,13 +123,22 @@ class AutoLock @Inject constructor(
         handler.postDelayed(lockNow, delayMs)
     }
 
-    private fun requestLock() {
-        if (holds > 0) lockPending = true else lockAndClear()
+    private fun requestLock(screen: Boolean = false) {
+        if (holds > 0 || (briefHolds > 0 && !screen)) {
+            lockPending = true
+            pendingFromScreen = pendingFromScreen || screen
+        } else {
+            lockAndClear()
+        }
     }
 
     private fun lockAndClear() {
         lockPending = false
+        pendingFromScreen = false
         screenWentOff = false
+        // That stint away is settled: a vault opened later must not inherit it and lock on arrival.
+        awaySince = 0L
+        handler.removeCallbacks(lockNow)
         session.lock()
     }
 

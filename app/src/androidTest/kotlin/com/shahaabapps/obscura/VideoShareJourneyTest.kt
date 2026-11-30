@@ -456,25 +456,24 @@ class VideoShareJourneyTest {
     }
 
     /**
-     * Shared, then the screen goes off. The share holds the vault open for the receiving app; this
-     * measures for how long the vault stays unlocked with the screen dark, and holds it to the
-     * hold's own limit.
+     * Shared, then the screen goes off. The share's hold only puts off the background timer; the
+     * screen going dark locks at once all the same.
      */
     @Test
-    fun screenOffJustAfterSharingLocksWithinTheHold() {
+    fun screenOffJustAfterSharingLocksAtOnce() {
         play("middle.mp4")
         openWarning()
         confirmShare()
         val s = shared()
         val t0 = System.currentTimeMillis()
         TestScreen.sleep()
-        val locked = waitForLock(ShareGrants.HOLD_MS + 10_000)
+        val locked = waitForLock(10_000)
         val took = System.currentTimeMillis() - t0
         log("screen off after a share: locked=$locked after ${took}ms, deferred=${entry.autoLock().isLockDeferred}")
         TestScreen.wake()
         assertTrue("never locked with the screen off", locked)
         assertEquals(null, readable(s.uri))
-        assertTrue("stayed unlocked with the screen off for ${took}ms", took <= ShareGrants.HOLD_MS + 5_000)
+        assertTrue("stayed unlocked with the screen off for ${took}ms", took <= 3_000)
     }
 
     // A double tap on the warning's Share was tried here and opened two choosers, but only

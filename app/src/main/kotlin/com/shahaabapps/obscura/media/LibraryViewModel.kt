@@ -162,8 +162,7 @@ class LibraryViewModel @Inject constructor(
     }
 
     /** The same short-lived share links the photo viewer hands out, which stop working on lock. */
-    fun share(file: VaultFile): android.content.Intent =
-        com.shahaabapps.obscura.export.shareIntent(shareGrants.grant(listOf(file)), listOf(file))
+    fun share(file: VaultFile): android.content.Intent = shareGrants.intent(listOf(file))
 
     fun shred(file: VaultFile, onDone: () -> Unit = {}) {
         viewModelScope.launch {

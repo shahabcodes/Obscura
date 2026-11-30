@@ -8,6 +8,24 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-11-30
+
+### Fixed
+- **Turning the screen off locks at once, even just after a share.** A share used to keep the vault unlocked for up to a minute so the receiving app could read the file, and that held with the screen off too. Now it only puts off the background timer; a dark screen locks straight away, and the receiving app's link stops working with it.
+- **Only a share an app was picked for holds the vault.** Backing out of the share sheet, however quickly, or leaving it for the home screen, keeps nothing open: leaving Obscura afterwards locks on your usual delay.
+- **No lock in your face after a share.** Coming back to Obscura after the auto-lock delay ran out now locks on return, as it would without a share, instead of letting you carry on and locking a minute after the share.
+- **Locking while a photo is open no longer leaves a blank screen.** The screen off, a panic lock or auto-lock with the photo viewer open could pop the lock screen away, leaving an empty screen with no way to unlock short of closing the app (also in 0.16.2).
+- **A read racing the lock gets a dead link, not a database error.** An app reading a share link just as the vault locked could make the index reopen with the key being wiped; the database key now goes before the index closes, and such a read is refused cleanly.
+- A share sheet left on screen from before Obscura restarted can no longer mark a new share as picked.
+
+### Tests
+- A picked share keeps the vault open in the background for the receiving app but not with the screen off; a share cancelled in the chooser holds nothing. The pick is checked to matter: without it, nothing is held.
+- Hostile share-hold journeys: shares picked and cancelled back to back, a quick cancel, the chooser left for Home, panic lock, rotation, a hard hold underneath, and coming back after the delay.
+- Locking from the photo viewer by screen off and by panic lands on the lock screen; share-link reads racing a lock fail cleanly.
+
+### Known
+- The playback speed chips crowd together on phones 360 dp wide or narrower.
+
 ## [0.16.2] - 2026-11-23
 
 ### Added

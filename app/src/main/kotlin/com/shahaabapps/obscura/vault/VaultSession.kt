@@ -45,8 +45,10 @@ class OpenVault internal constructor(
 
     internal fun close() {
         thumbnails.clear()
-        database.close()
+        // Key first: a read racing the lock (a share link) can make Room reopen the index on
+        // demand, and with the key already gone that reopen fails instead of quietly succeeding.
         databaseKey.wipe()
+        database.close()
         keys.close()
     }
 }
