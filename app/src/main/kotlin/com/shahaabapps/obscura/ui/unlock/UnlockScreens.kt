@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.shahaabapps.obscura.ui.components.SensitiveRegion
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -122,16 +123,19 @@ private fun PinUnlockContent(
         if (state.lockedOut) {
             LockoutBlock(state.lockoutMs, state.attemptsBeforeWipe)
         } else {
-            PinDots(filled = state.pin.length, error = state.wrong)
+            // How many digits are in, and when, is only for assistive tools too.
+            SensitiveRegion { PinDots(filled = state.pin.length, error = state.wrong) }
             Spacer(Modifier.height(12.dp))
             Message(state.message)
             Spacer(Modifier.height(12.dp))
-            PinPad(
-                onDigit = { viewModel.onPinDigit(it) },
-                onDelete = viewModel::onPinDelete,
-                onBiometric = onFingerprint,
-                enabled = !state.busy,
-            )
+            SensitiveRegion {
+                PinPad(
+                    onDigit = { viewModel.onPinDigit(it) },
+                    onDelete = viewModel::onPinDelete,
+                    onBiometric = onFingerprint,
+                    enabled = !state.busy,
+                )
+            }
         }
         Spacer(Modifier.weight(1f))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -170,13 +174,15 @@ private fun PassphraseUnlockContent(
         if (state.lockedOut) {
             LockoutBlock(state.lockoutMs, state.attemptsBeforeWipe)
         } else {
-            SecretField(
-                label = "Passphrase",
-                value = state.passphrase,
-                onValueChange = viewModel::onPassphrase,
-                accent = if (state.wrong) Prism.Orange else Prism.Line,
-                onImeAction = viewModel::submitPassphrase,
-            )
+            SensitiveRegion {
+                SecretField(
+                    label = "Passphrase",
+                    value = state.passphrase,
+                    onValueChange = viewModel::onPassphrase,
+                    accent = if (state.wrong) Prism.Orange else Prism.Line,
+                    onImeAction = viewModel::submitPassphrase,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Message(state.message)
             Spacer(Modifier.height(20.dp))
@@ -223,16 +229,18 @@ private fun RecoveryContent(state: UnlockUiState, viewModel: UnlockViewModel, on
         if (state.lockedOut) {
             LockoutBlock(state.lockoutMs, state.attemptsBeforeWipe)
         } else {
-            SecretField(
-                label = "Recovery key",
-                value = state.recovery,
-                onValueChange = viewModel::onRecovery,
-                placeholder = "XXXX-XXXX-XXXX-…",
-                revealable = false,
-                keyboardType = KeyboardType.Ascii,
-                accent = if (state.wrong) Prism.Orange else Prism.Line,
-                onImeAction = viewModel::submitRecovery,
-            )
+            SensitiveRegion {
+                SecretField(
+                    label = "Recovery key",
+                    value = state.recovery,
+                    onValueChange = viewModel::onRecovery,
+                    placeholder = "XXXX-XXXX-XXXX-…",
+                    revealable = false,
+                    keyboardType = KeyboardType.Ascii,
+                    accent = if (state.wrong) Prism.Orange else Prism.Line,
+                    onImeAction = viewModel::submitRecovery,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Message(state.message)
             Spacer(Modifier.height(20.dp))
@@ -251,6 +259,14 @@ private fun UnlockLayers(state: UnlockUiState, viewModel: UnlockViewModel, onUnl
     val panicNotice by viewModel.panicNotice.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         content()
+        // The passphrase field lives in a view of its own (SensitiveRegion), so the keyboard it
+        // opened isn't put away when it goes: put it away on unlock, before Home shows.
+        val view = androidx.compose.ui.platform.LocalView.current
+        LaunchedEffect(state.unlocked) {
+            if (state.unlocked) {
+                androidx.core.view.ViewCompat.getWindowInsetsController(view)?.hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+            }
+        }
         when {
             state.unlocked -> Overlay(Prism.Ink) {
                 MotionArt(Motion.UNLOCK, Modifier.size(176.dp), onFinished = onUnlocked)
@@ -265,11 +281,20 @@ private fun UnlockLayers(state: UnlockUiState, viewModel: UnlockViewModel, onUnl
                         viewModel.panicShown()
                     }
                 }
-                Overlay(Prism.Pink, onTap = viewModel::panicShown) {
+                Overlay(Prism.Pink, onTap = viewModel::panicShown, announce = false) {
                     MotionArt(Motion.PANIC, Modifier.size(176.dp), onFinished = { played = true })
                     Spacer(Modifier.height(8.dp))
-                    Text("Locked instantly.", style = PrismType.title, color = Prism.Ink)
-                    Text("Panic lock", style = PrismType.label, color = Prism.Ink)
+                    // That it was a panic lock is for the user (and their screen reader) only,
+                    // never for an app watching the lock screen.
+                    SensitiveRegion {
+                        Column(
+                            Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("Locked instantly.", style = PrismType.title, color = Prism.Ink)
+                            Text("Panic lock", style = PrismType.label, color = Prism.Ink)
+                        }
+                    }
                 }
             }
         }
@@ -278,13 +303,13 @@ private fun UnlockLayers(state: UnlockUiState, viewModel: UnlockViewModel, onUnl
 
 /** Full-screen layer that swallows touches, so nothing underneath is pressed by accident. */
 @Composable
-private fun Overlay(color: androidx.compose.ui.graphics.Color, onTap: () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+private fun Overlay(color: androidx.compose.ui.graphics.Color, onTap: () -> Unit = {}, announce: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
             .background(color)
             .pointerInput(Unit) { detectTapGestures { onTap() } }
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            .then(if (announce) Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite } else Modifier),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
         content = content,

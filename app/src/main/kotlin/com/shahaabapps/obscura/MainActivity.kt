@@ -30,8 +30,11 @@ class MainActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
         // Older versions: ignore touches that arrive while another window covers the vault.
         window.decorView.filterTouchesWhenObscured = true
-        // Only genuine assistive tools (TalkBack, Switch Access) may read the screen; other
-        // accessibility services can't scrape file names or the recovery key.
+        // Only genuine assistive tools (TalkBack, Switch Access) may read the screen, so file
+        // names and the recovery key can't be scraped. ObscuraNavHost opens the lock screen and
+        // Home to every service (Routes.openToAccessibility) once navigation confirms one of them
+        // is all that is showing, so parental control apps work. Closed until then: after a
+        // rotation, the screen being restored may be the gallery.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             window.decorView.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
         }

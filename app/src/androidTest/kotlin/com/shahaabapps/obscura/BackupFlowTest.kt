@@ -46,6 +46,8 @@ class BackupFlowTest {
     private val drive = File(context.cacheDir, "usb-drive-ui")
 
     private fun wipe() {
+        // A test before this one may have left the app remembering the gallery; start from Home.
+        com.shahaabapps.obscura.ui.navigation.LastPlace.forget()
         instrumentation.runOnMainSync { entry.session().lock() }
         // Closing the index leaves work queued on the main thread. It has to run before the
         // files it points at are deleted, or Room reopens a vault that is no longer there and

@@ -79,7 +79,7 @@ fun HomeScreen(state: HomeUiState, onLock: () -> Unit, onOpen: (String) -> Unit)
         ) {
             Icon(Icons.Outlined.Search, contentDescription = null, tint = Prism.Muted)
             Spacer(Modifier.width(10.dp))
-            Text(
+            PrivateText(
                 if (state.totalFiles > 0) "Search %,d sealed files".format(state.totalFiles) else "Search sealed files",
                 style = PrismType.body,
                 color = Prism.Muted,
@@ -113,7 +113,7 @@ fun HomeScreen(state: HomeUiState, onLock: () -> Unit, onOpen: (String) -> Unit)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text("GIFs", style = PrismType.heading, color = Prism.Paper)
-                    Text(summary(state.of(FileKind.GIF), "GIFs").uppercase(), style = PrismType.label, color = Prism.Paper)
+                    PrivateText(summary(state.of(FileKind.GIF), "GIFs").uppercase(), style = PrismType.label, color = Prism.Paper)
                 }
                 Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = Prism.Paper)
             }
@@ -134,11 +134,21 @@ fun HomeScreen(state: HomeUiState, onLock: () -> Unit, onOpen: (String) -> Unit)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("Documents", style = PrismType.heading, color = Prism.Ink)
-                Text(summary(state.documents(), "documents").uppercase(), style = PrismType.label, color = Prism.Ink)
+                PrivateText(summary(state.documents(), "documents").uppercase(), style = PrismType.label, color = Prism.Ink)
             }
             Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = Prism.Ink)
         }
     }
+}
+
+/**
+ * Home is open to every accessibility service (parental control apps), but its totals are only
+ * for assistive tools: the real vault's and the decoy's differ, and a watching app could tell
+ * from that that there are two.
+ */
+@Composable
+private fun PrivateText(text: String, style: androidx.compose.ui.text.TextStyle, color: Color) {
+    com.shahaabapps.obscura.ui.components.SensitiveRegion { Text(text, style = style, color = color) }
 }
 
 private fun summary(kind: KindSummary, noun: String): String =
@@ -161,7 +171,7 @@ private fun StorageCard(state: HomeUiState) {
         Column {
             Text("SEALED ON THIS PHONE", style = PrismType.label, color = Prism.Ink)
             Spacer(Modifier.height(8.dp))
-            Text(formatBytes(state.totalBytes), style = PrismType.stat, color = Prism.Ink)
+            PrivateText(formatBytes(state.totalBytes), style = PrismType.stat, color = Prism.Ink)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 val segments = listOf(
@@ -180,7 +190,7 @@ private fun StorageCard(state: HomeUiState) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text(
+            PrivateText(
                 if (state.totalFiles == 0) "Vault is empty · import files to begin" else "%,d files sealed".format(state.totalFiles),
                 style = PrismType.body.copy(fontSize = PrismType.label.fontSize),
                 color = Prism.Ink,
@@ -213,7 +223,7 @@ private fun PhotosTile(modifier: Modifier, subtitle: String, onClick: () -> Unit
         }
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
             Text("Photos", style = PrismType.heading.copy(fontSize = PrismType.title.fontSize), color = Prism.Paper)
-            Text(subtitle.uppercase(), style = PrismType.label, color = Prism.Paper)
+            PrivateText(subtitle.uppercase(), style = PrismType.label, color = Prism.Paper)
         }
     }
 }
@@ -238,7 +248,7 @@ private fun ColorTile(
         Icon(icon, contentDescription = null, tint = Prism.Ink, modifier = Modifier.size(28.dp))
         Column {
             Text(title, style = PrismType.heading, color = Prism.Ink)
-            Text(subtitle.uppercase(), style = PrismType.label, color = Prism.Ink)
+            PrivateText(subtitle.uppercase(), style = PrismType.label, color = Prism.Ink)
         }
     }
 }

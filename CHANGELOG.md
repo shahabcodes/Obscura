@@ -8,6 +8,25 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-01
+
+### Changed
+- **Parental control apps work with Obscura.** The lock screen and Home are now readable by any accessibility service, so apps such as parental controls can see that Obscura is open and what those screens show. Every other screen (gallery, viewers, albums, search, Security, setup) is still readable only by assistive tools such as TalkBack, so file names and your recovery key can't be scraped.
+- What stays hidden from those apps even on the lock screen and Home: the PIN pad, the passphrase and recovery key boxes, how many PIN digits are in, the panic-lock notice, and Home's totals (sizes and file counts), which would otherwise let a watching app tell your real vault from the decoy. TalkBack still reads all of them.
+
+### Fixed
+- The keyboard is put away when you unlock with your passphrase, rather than covering the bottom of Home until you press Back.
+
+### Tests
+- An ordinary accessibility service, standing in for a parental control app, reads Home and the lock screen but never the gallery's file names, the passphrase box, PIN digits or Home's totals, including through fast navigation, back mid-slide, rotation and recreation on every screen, locking from the viewer, gallery and album, wrong PINs to lockout, the recovery screen, panic lock and process death. A stand-in for TalkBack still reads everything.
+- The keyboard goes away after unlocking with the passphrase.
+
+### Known
+- Home's GIF tile only appears once there are GIFs, so an app watching Home can see whether the open vault has any.
+- An app watching the lock screen can read the wrong-PIN messages and the lockout countdown, which anyone holding the phone sees too.
+- Obscura still hides other apps' overlays while it's open, so a parental app that blocks by drawing over other apps can't draw over Obscura; one that shows its own screen instead works.
+- The playback speed chips crowd together on phones 360 dp wide or narrower.
+
 ## [0.16.3] - 2026-11-30
 
 ### Fixed

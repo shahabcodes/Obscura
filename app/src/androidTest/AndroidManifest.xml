@@ -29,5 +29,29 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <!-- An ordinary accessibility service, as a parental control app is: see probe/A11yProbeService.java. -->
+        <service
+            android:name="com.shahaabapps.obscura.probe.A11yProbeService"
+            android:exported="true"
+            android:label="Accessibility probe"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:process=":a11yprobe">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/a11y_probe" />
+        </service>
+        <!-- Its counterpart that declares itself an assistive tool, standing in for TalkBack: see probe/A11yToolProbeService.java. -->
+        <service
+            android:name="com.shahaabapps.obscura.probe.A11yToolProbeService"
+            android:exported="true"
+            android:label="Accessibility tool probe"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:process=":a11ytoolprobe">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/a11y_tool_probe" />
+        </service>
     </application>
 </manifest>

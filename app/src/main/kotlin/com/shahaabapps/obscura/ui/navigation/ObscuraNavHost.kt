@@ -91,6 +91,13 @@ object Routes {
     /** Destinations that show the floating bottom bar. */
     val tabs = setOf(HOME, SEARCH, IMPORT, ALBUMS, SECURITY)
 
+    /**
+     * Screens every accessibility service may read, so parental control apps work: the lock
+     * screen (its PIN pad and secret fields stay closed to all but assistive tools) and Home,
+     * which shows totals but no file names. Everywhere else only assistive tools may read.
+     */
+    val openToAccessibility = setOf(UNLOCK, UNLOCK_PASSPHRASE, UNLOCK_RECOVERY, HOME)
+
     /** Destinations reachable while the vault is locked. */
     val lockedSafe = setOf(WELCOME, SETUP_PASSPHRASE, RESTORE, UNLOCK, UNLOCK_PASSPHRASE, UNLOCK_RECOVERY)
 }
@@ -109,6 +116,34 @@ fun ObscuraNavHost(
             VaultState.NoVault -> Routes.WELCOME
             VaultState.Locked -> Routes.UNLOCK
             is VaultState.Unlocked -> Routes.HOME
+        }
+    }
+
+    // Open only once navigation confirms nothing but the lock screen or Home is showing. During
+    // a slide from Home into the gallery both are visible, and on the first frame after a
+    // rotation the screen being restored (perhaps the gallery) isn't reported yet: closed in both.
+    val visible by navController.visibleEntries.collectAsStateWithLifecycle()
+    val window = androidx.compose.ui.platform.LocalView.current.rootView
+    val openBefore = remember { booleanArrayOf(false) }
+    // Read here, not only in the effect, so that a change in what is showing runs it again.
+    val collected = visible
+    androidx.compose.runtime.SideEffect {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // The live list as well as the collected one, which can lag a frame behind NavHost.
+            val live = navController.visibleEntries.value
+            val showing = (live + collected).filter { it.destination !is androidx.navigation.NavGraph }
+            val open = live.isNotEmpty() && showing.isNotEmpty() &&
+                showing.all { it.destination.route in Routes.openToAccessibility }
+            val wasOpen = openBefore[0]
+            openBefore[0] = open
+            window.setAccessibilityDataSensitive(
+                if (open) android.view.View.ACCESSIBILITY_DATA_SENSITIVE_NO else android.view.View.ACCESSIBILITY_DATA_SENSITIVE_YES,
+            )
+            // Opening sends nothing by itself: say the window changed, so a parental control app
+            // sees Obscura (just launched, or back on Home from the gallery) without waiting for a tap.
+            if (open && !wasOpen) {
+                window.post { window.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) }
+            }
         }
     }
 
