@@ -103,4 +103,16 @@ class SimilarLogicTest {
         assertEquals("01", SimilarLogic.VERSION_HEX)
         assertEquals(SimilarLogic.VERSION_HEX, "%02X".format(SimilarLogic.encode(random(11))[0]))
     }
+
+    @Test
+    fun aFileOfferedTwiceIsRankedOnce() {
+        val base = random(12)
+        val target = SimilarLogic.encode(base)
+        val ranker = SimilarLogic.Ranker(target, skipId = "self")
+        val near = SimilarLogic.encode(FloatArray(base.size) { base[it] + random(13)[it] * 0.1f })
+        // Two scans storing the same file: one pass over the index and one as it's read.
+        ranker.offer("twin", near)
+        ranker.offer("twin", near)
+        assertEquals(listOf("twin"), ranker.results().map { it.id })
+    }
 }

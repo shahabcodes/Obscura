@@ -87,9 +87,11 @@ object SimilarLogic {
      */
     class Ranker(private val target: ByteArray, private val skipId: String, private val limit: Int = MAX_RESULTS, private val minScore: Float = MIN_SCORE) {
         private val best = java.util.PriorityQueue<Scored>(compareBy { it.score })
+        /** Every id offered so far: one file is ranked once, however many times it arrives. */
+        private val seen = HashSet<String>()
 
         fun offer(id: String, vector: ByteArray) {
-            if (id == skipId) return
+            if (id == skipId || !seen.add(id)) return
             val score = similarity(target, vector) ?: return
             if (score < minScore) return
             if (best.size < limit) best += Scored(id, score)

@@ -20,6 +20,13 @@ import com.shahaabapps.obscura.vault.LockoutStorage
 import com.shahaabapps.obscura.vault.OpenVault
 import com.shahaabapps.obscura.vault.VaultSession
 import com.shahaabapps.obscura.vault.VaultStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -164,6 +171,85 @@ class SimilarScanTest {
         assertNull(vault.database.embeddings().vector(broken.id))
         assertEquals(1 to 1, index())
         assertNotNull(vault.database.embeddings().vector(broken.id))
+    }
+
+    /** The app's indexer, minus the notification and auto-lock: the real scan on this vault. */
+    private inner class TestFeed : IndexFeed {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        override val progress = MutableStateFlow(SimilarIndexer.Progress())
+        override val looked = MutableSharedFlow<SimilarIndexer.Looked>(extraBufferCapacity = 64)
+        var starts = 0
+
+        override fun start(vault: OpenVault) {
+            if (progress.value.running) return
+            starts++
+            progress.value = SimilarIndexer.Progress(running = true)
+            scope.launch {
+                SimilarScanner.index(
+                    context, vault,
+                    stillOpen = { session.openVault === vault },
+                    onLooked = { id, stored -> looked.emit(SimilarIndexer.Looked(vault, id, stored)) },
+                ) { d, t -> progress.update { it.copy(done = d, total = t) } }
+                progress.update { it.copy(running = false) }
+            }
+        }
+    }
+
+    private suspend fun search(targetId: String, feed: TestFeed = TestFeed()): List<SimilarScanner.Live> {
+        val target = vault.database.files().get(targetId)!!
+        val updates = mutableListOf<SimilarScanner.Live>()
+        SimilarScanner.follow(context, vault, target, feed, stillOpen = { session.openVault === vault }, intervalMs = 0) { updates += it }
+        return updates
+    }
+
+    @Test
+    fun matchesAlreadyInTheIndexShowBeforeTheScanReadsAnythingNew() = runBlocking {
+        val original = put("pier.jpg", jpeg(scene(800, 600, 0.6f)))
+        val edit = put("pier-edit.jpg", jpeg(scene(640, 480, 0.58f), quality = 60))
+        index()
+        repeat(12) { put("stripes-$it.jpg", jpeg(stripes(400 + it * 10, 300))) }
+
+        val updates = search(original.id)
+        val first = updates.first()
+        assertTrue("shown while the scan was still going", first.running)
+        assertEquals(edit.id, first.matches.first().id)
+        val last = updates.last()
+        assertFalse(last.running)
+        assertNull(last.stopped)
+        assertEquals(12 to 12, last.done to last.total)
+        assertEquals("the live ranking ends where a full ranking does", SimilarScanner.rank(vault, original.id), last.matches)
+    }
+
+    @Test
+    fun aNewTargetIsReadFirstAndItsMatchesArriveAsTheyAreRead() = runBlocking {
+        val edit = put("pier-edit.jpg", jpeg(scene(640, 480, 0.58f), quality = 60))
+        repeat(8) { put("stripes-$it.jpg", jpeg(stripes(400 + it * 10, 300)), taken = it.toLong()) }
+        val original = put("pier.jpg", jpeg(scene(800, 600, 0.6f)))
+
+        val updates = search(original.id)
+        // Sealed last, but read before the scan starts, so it has matches from the first update.
+        assertTrue(SimilarLogic.usable(vault.database.embeddings().vector(original.id)))
+        val seenAt = updates.first { u -> u.matches.any { it.id == edit.id } }
+        assertTrue("the edit showed while the scan was still going", seenAt.running)
+        assertEquals(edit.id, updates.last().matches.first().id)
+        assertEquals(SimilarScanner.rank(vault, original.id), updates.last().matches)
+    }
+
+    @Test
+    fun anUnreadableTargetStopsTheSearchBeforeAnyScan() = runBlocking {
+        repeat(6) { put("p$it.jpg", jpeg(scene(400, 300, 0.2f + it * 0.1f))) }
+        val broken = put("broken.jpg", ByteArray(4096) { (it * 31).toByte() })
+        val feed = TestFeed()
+        var threw = false
+        try {
+            search(broken.id, feed)
+        } catch (e: SimilarScanner.TargetUnreadable) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertEquals("the scan never started", 0, feed.starts)
+        val looked = vault.database.files().all().count { vault.database.embeddings().vector(it.id) != null }
+        assertEquals("only the target was read", 1, looked)
     }
 
     /**

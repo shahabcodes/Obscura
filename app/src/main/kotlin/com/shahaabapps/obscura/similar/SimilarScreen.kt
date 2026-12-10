@@ -20,13 +20,16 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -118,27 +121,83 @@ private fun Results(state: SimilarUi.Results, viewModel: SimilarViewModel, onOpe
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text("LOOKS LIKE THIS", style = PrismType.label, color = Prism.Ink)
-                    Text(
-                        when (state.matches.size) {
-                            0 -> "No matches"
-                            1 -> "1 match"
-                            else -> "${state.matches.size} matches"
-                        },
-                        style = PrismType.heading,
-                        color = Prism.Ink,
-                    )
-                    Text("Most alike first · found on this phone", style = PrismType.label, color = Prism.Ink)
+                    val count = when (state.matches.size) {
+                        0 -> if (state.scanning != null) "No matches yet" else "No matches"
+                        1 -> "1 match"
+                        else -> "${state.matches.size} matches"
+                    }
+                    Text(if (state.scanning != null && state.matches.isNotEmpty()) "$count so far" else count, style = PrismType.heading, color = Prism.Ink)
+                    val scanning = state.scanning
+                    val stopped = state.stopped
+                    if (scanning == null && stopped == null) {
+                        Text("Most alike first · found on this phone", style = PrismType.label, color = Prism.Ink)
+                    } else if (scanning == null && stopped != null) {
+                        Text(
+                            when (stopped.reason) {
+                                SimilarIndexer.Stop.BY_USER -> "STOPPED · %,d / %,d LOOKED AT".format(stopped.done, stopped.total)
+                                SimilarIndexer.Stop.FOR_BACKUP -> "PAUSED WHILE A BACKUP RUNS"
+                                else -> "THE SEARCH STOPPED"
+                            },
+                            style = PrismType.label,
+                            color = Prism.Ink,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Keep looking",
+                            style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
+                            color = Prism.Paper,
+                            modifier = Modifier.clip(CircleShape).background(Prism.Ink)
+                                .clickable(role = Role.Button, onClick = viewModel::search)
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    } else if (scanning != null) {
+                        // Matches keep arriving while the model reads the files it hasn't seen.
+                        val fraction = if (scanning.total == 0) 0f else scanning.done.toFloat() / scanning.total
+                        Text(
+                            "STILL LOOKING · %,d / %,d".format(scanning.done, scanning.total),
+                            style = PrismType.label,
+                            color = Prism.Ink,
+                            modifier = Modifier.semantics { contentDescription = "Still looking, ${(fraction * 100).toInt()} percent" },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                            color = Prism.Ink,
+                            trackColor = Prism.Ink.copy(alpha = 0.2f),
+                            drawStopIndicator = {},
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        // Leaving the screen or the app doesn't stop the search; this does.
+                        Text(
+                            "Stop",
+                            style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
+                            color = Prism.Paper,
+                            modifier = Modifier.clip(CircleShape).background(Prism.Ink)
+                                .clickable(role = Role.Button, onClick = viewModel::stop)
+                                .semantics { contentDescription = "Stop looking" }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    }
                 }
             }
         }
         if (state.matches.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                EmptyState("Nothing else looks like it.", Modifier.padding(top = 24.dp), text = "No other photo or video in your vault is close enough to show.")
+                if (state.scanning != null) {
+                    EmptyState("Nothing yet.", Modifier.padding(top = 24.dp), text = "Still looking through your photos and videos. Matches appear here as they're found, and the search carries on if you leave Obscura.")
+                } else if (state.stopped != null) {
+                    EmptyState("Nothing yet.", Modifier.padding(top = 24.dp), text = "The search stopped before it had looked at every file. Keep looking to finish it.")
+                } else {
+                    EmptyState("Nothing else looks like it.", Modifier.padding(top = 24.dp), text = "No other photo or video in your vault is close enough to show.")
+                }
             }
         }
         items(state.matches, key = { it.file.id }) { match ->
             Column(
-                Modifier.clickable(role = Role.Button) { onOpen(match.file) }
+                // Better matches arriving push tiles along; they glide rather than jump.
+                Modifier.animateItem()
+                    .clickable(role = Role.Button) { onOpen(match.file) }
                     .semantics(mergeDescendants = true) { contentDescription = "${match.file.name}, ${SimilarLogic.label(match.score)}" },
             ) {
                 MediaTile(match.file, viewModel::thumbnail, badge = badge(match.file), radius = 14, modifier = Modifier.fillMaxWidth().aspectRatio(1f))

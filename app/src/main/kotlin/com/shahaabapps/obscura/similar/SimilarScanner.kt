@@ -7,7 +7,12 @@ import com.shahaabapps.obscura.vault.EncryptedMediaDataSource
 import com.shahaabapps.obscura.vault.FileKind
 import com.shahaabapps.obscura.vault.OpenVault
 import com.shahaabapps.obscura.vault.VaultFile
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
@@ -37,7 +42,9 @@ object SimilarScanner {
         vault: OpenVault,
         stillOpen: () -> Boolean,
         backingUp: () -> Boolean = { false },
-        onProgress: (done: Int, total: Int) -> Unit,
+        /** Told about each file as it's stored, with what was stored for it. */
+        onLooked: suspend (id: String, stored: ByteArray) -> Unit = { _, _ -> },
+        onProgress: suspend (done: Int, total: Int) -> Unit,
     ) = withContext(Dispatchers.Default) {
         val dao = vault.database.embeddings()
         if (backingUp()) throw PausedForBackup()
@@ -60,16 +67,115 @@ object SimilarScanner {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     null
                 }
-                when {
-                    vector != null -> dao.putIfPresent(file.id, SimilarLogic.encode(vector))
-                    outOfMemory -> Unit
+                val stored = when {
+                    vector != null -> SimilarLogic.encode(vector)
+                    outOfMemory -> null
                     !stillOpen() -> return@withContext
                     // Only a file whose sealed blob is really there is unreadable; one still
                     // being imported is tried again next time.
-                    vault.files.blobFile(file.id).exists() -> dao.putIfPresent(file.id, SimilarLogic.unreadable())
+                    vault.files.blobFile(file.id).exists() -> SimilarLogic.unreadable()
+                    else -> null
+                }
+                if (stored != null) {
+                    dao.putIfPresent(file.id, stored)
+                    onLooked(file.id, stored)
                 }
                 onProgress(index + 1, pending.size)
             }
+        }
+    }
+
+    /**
+     * Where a search has got to: the best matches so far, and how far the vault-wide scan has
+     * got. [running] is false once the scan has finished or stopped; [stopped] says why it
+     * stopped early, if it did.
+     */
+    data class Live(
+        val done: Int,
+        val total: Int,
+        val matches: List<SimilarLogic.Scored>,
+        val running: Boolean,
+        val stopped: SimilarIndexer.Stop?,
+    )
+
+    /** The model couldn't read the file searched for, so it can't be compared with anything. */
+    class TargetUnreadable : Exception("Can't compare this file")
+
+    /**
+     * Reads one file now and stores what the model saw, for the file a search is about. Returns
+     * what was stored, or null if nothing could be (the vault locked, or it was too big).
+     */
+    suspend fun lookOne(context: Context, vault: OpenVault, file: VaultFile, stillOpen: () -> Boolean): ByteArray? =
+        withContext(Dispatchers.Default) {
+            val vector = try {
+                Embedder(context).use { look(vault, it, file) }
+            } catch (e: OutOfMemoryError) {
+                return@withContext null
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
+            val stored = when {
+                vector != null -> SimilarLogic.encode(vector)
+                !stillOpen() -> return@withContext null
+                vault.files.blobFile(file.id).exists() -> SimilarLogic.unreadable()
+                else -> return@withContext null
+            }
+            vault.embeddings().putIfPresent(file.id, stored)
+            stored
+        }
+
+    /**
+     * Ranks the vault against [target] while [indexer] reads the files the index is missing.
+     * The target is read first if it has to be; everything already in the index is ranked at
+     * once, and each file the indexer stores joins the ranking as it arrives. [onUpdate] hears
+     * about it every [intervalMs] until the indexer has finished or stopped. Leaving (cancelling
+     * this) leaves the indexer running: only [SimilarIndexer.stop] stops it.
+     */
+    suspend fun follow(
+        context: Context,
+        vault: OpenVault,
+        target: VaultFile,
+        indexer: IndexFeed,
+        stillOpen: () -> Boolean,
+        intervalMs: Long = 300,
+        onUpdate: suspend (Live) -> Unit,
+    ) = coroutineScope {
+        val dao = vault.embeddings()
+        // Listening before reading the index, so nothing stored in between is missed; a file
+        // heard about twice is ranked once.
+        val incoming = Channel<SimilarIndexer.Looked>(Channel.UNLIMITED)
+        val listening = launch(start = CoroutineStart.UNDISPATCHED) {
+            indexer.looked.collect { if (it.vault === vault) incoming.send(it) }
+        }
+        try {
+            val stored = dao.vector(target.id)?.takeIf { it.isNotEmpty() && it[0] == SimilarLogic.VERSION }
+                ?: lookOne(context, vault, target, stillOpen)
+                ?: throw TargetUnreadable()
+            if (!SimilarLogic.usable(stored)) throw TargetUnreadable()
+            val ranker = SimilarLogic.Ranker(stored, target.id)
+            var after = ""
+            while (true) {
+                ensureActive()
+                val page = dao.pageAfter(after, PAGE)
+                if (page.isEmpty()) break
+                page.forEach { ranker.offer(it.id, it.vector) }
+                after = page.last().id
+            }
+            indexer.start(vault)
+            while (true) {
+                // Read the state before draining, so a scan that ends now is fully drained.
+                val progress = indexer.progress.value
+                while (true) {
+                    val next = incoming.tryReceive().getOrNull() ?: break
+                    ranker.offer(next.id, next.stored)
+                }
+                onUpdate(Live(progress.done, progress.total, ranker.results(), progress.running, progress.stopped))
+                if (!progress.running) break
+                delay(intervalMs)
+            }
+        } finally {
+            listening.cancel()
         }
     }
 

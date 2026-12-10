@@ -8,6 +8,22 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-10
+
+### Changed
+- **Find similar keeps going in the background.** Once a search starts reading your vault it carries on when you leave the Similar screen, switch apps or turn the screen off, until every file has been read or you stop it. Like an import, it keeps the vault open while it runs, with a notification ("Finding similar", no file names, hidden on the lock screen) that has a Stop button; the vault locks as usual once it's done. Locking by hand and panic lock still lock at once and end it.
+- **Stop and Keep looking.** The Similar screen has a Stop button while it's looking. Stopping keeps everything read so far, shows how far it got, and Keep looking carries on from there.
+- **Find similar shows matches while it's still looking.** The file you asked about is read first, anything already looked at is compared straight away, and each new photo or video joins the results as soon as the model has read it. A progress line under the header ("Still looking · 120 / 3,400") shows how far the scan has got and goes away when it's done; better matches slide into place as they're found. Before, the screen showed only a progress count until every file had been read.
+- If the file you asked about can't be read, Find similar says so at once instead of reading the rest of the vault first.
+
+### Fixed
+- Two searches at once (searching again from a match while the first was still looking) could list the same file twice and close the app. There is now one search reading the vault for the whole app, and a file is only ever listed once.
+- If the file you asked about couldn't be read yet, the screen showed a spinner with no count; it now shows how far the scan has got.
+
+### Tests
+- Released before the full device test run, security audit and end-to-end pass for the background scan had finished; they follow this release.
+- Matches already in the index show before any new file is read; a new target is read first and its matches arrive mid-scan; the live ranking ends exactly where a full ranking does; an unreadable target stops the search after one file; in a 150-photo vault a match and the progress line are on screen together, and the progress line goes when the scan ends. The progress line is hidden from apps that aren't assistive tools.
+
 ## [0.18.0] - 2026-12-10
 
 ### Added

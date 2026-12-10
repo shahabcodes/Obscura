@@ -52,6 +52,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".similar.SimilarService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- One-time share links. Not exported: only apps handed a link may read that file. -->
         <provider
             android:name=".export.ShareProvider"

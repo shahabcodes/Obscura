@@ -97,7 +97,7 @@ class SimilarAccessibilityTest {
         compose.waitUntilAtLeastOneExists(hasText("LOOKS LIKE THIS"), 60_000)
         compose.waitUntilAtLeastOneExists(hasContentDescription("beach-copy.jpg, Nearly the same"), 5_000)
         val seen = probeSaw()
-        for (secret in listOf("beach", "LOOKS LIKE THIS", "Similar", "Nearly the same", "Looking", "match")) {
+        for (secret in listOf("beach", "LOOKS LIKE THIS", "STILL LOOKING", "Still looking", "Similar", "Nearly the same", "Looking", "match")) {
             assertFalse("'$secret' reached a parental control app from the Similar screen:\n$seen", seen.contains(secret))
         }
         // Back to Home: the probe should see Home again, which proves it was listening all along.

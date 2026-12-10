@@ -23,6 +23,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.shahaabapps.obscura.ui.navigation.LastPlace
 import com.shahaabapps.obscura.similar.SimilarScanner
 import com.shahaabapps.obscura.vault.IncomingFile
+import com.shahaabapps.obscura.vault.AutoLock
 import com.shahaabapps.obscura.vault.OpenVault
 import com.shahaabapps.obscura.vault.UnlockResult
 import kotlinx.coroutines.flow.first
@@ -136,6 +137,14 @@ class SimilarInterruptionTest {
         assertTrue("the scan finished before it could be interrupted", looks(vault) < media(vault))
     }
 
+    /** Results show while the scan runs, so "done" is the results with no progress line left. */
+    private fun waitForScanToFinish() {
+        compose.waitUntil(120_000) {
+            compose.onAllNodes(hasText("LOOKS LIKE THIS")).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasText("STILL LOOKING", substring = true)).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
     private fun unlockInUi() {
         compose.waitUntilAtLeastOneExists(hasText("Enter your passphrase", substring = true), 15_000)
         compose.onNode(hasSetTextAction()).performTextInput(VideoLengthFixture.PASSPHRASE)
@@ -147,7 +156,7 @@ class SimilarInterruptionTest {
      * up again by itself. Nothing may have been marked bad by the lock, and the scan finishes.
      */
     private fun resumeFromViewer(filesBefore: Int) {
-        compose.waitUntilAtLeastOneExists(hasText("LOOKS LIKE THIS"), 120_000)
+        waitForScanToFinish()
         assertConsistentAfterResume(filesBefore)
     }
 
@@ -172,17 +181,31 @@ class SimilarInterruptionTest {
         resumeFromViewer(filesBefore)
     }
 
+    /**
+     * The screen going off doesn't end a search: the vault stays open until every file has been
+     * read, as it does for an import, and then locks for the screen being off.
+     */
     @Test
-    fun screenOffMidScanLocksAndNothingIsMarkedBad() {
-        val filesBefore = allFiles(entry.session().openVault!!)
+    fun screenOffMidScanKeepsReadingThenLocks() {
+        val vault = entry.session().openVault!!
+        val filesBefore = allFiles(vault)
         launch()
         startScan()
         TestScreen.sleep()
-        Thread.sleep(1_500)
-        assertTrue("the vault stayed open with the screen off", entry.session().openVault == null)
-        TestScreen.wake()
+        try {
+            Thread.sleep(1_500)
+            assertTrue("the screen going off ended the search", entry.session().openVault === vault)
+            val deadline = System.currentTimeMillis() + 120_000
+            while (entry.session().openVault != null && System.currentTimeMillis() < deadline) Thread.sleep(250)
+            assertTrue("the vault never locked after the search", entry.session().openVault == null)
+        } finally {
+            TestScreen.wake()
+        }
         unlockInUi()
-        resumeFromViewer(filesBefore)
+        compose.waitUntilAtLeastOneExists(hasText("LOOKS LIKE THIS"), 30_000)
+        val open = entry.session().openVault!!
+        assertEquals("files were lost", filesBefore, allFiles(open))
+        assertEquals("every file was read with the screen off", media(open), usableLooks(open))
     }
 
     @Test
@@ -197,20 +220,56 @@ class SimilarInterruptionTest {
         resumeFromViewer(filesBefore)
     }
 
+    /** Leaving the Similar screen leaves the search going; only Stop ends it. */
     @Test
-    fun backOutMidScanStopsTheScanAndTheNextSearchFinishesIt() {
+    fun backOutMidScanKeepsTheScanGoing() {
         val vault = entry.session().openVault!!
         launch()
         startScan()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntilAtLeastOneExists(hasContentDescription("Find similar"), 10_000)
-        Thread.sleep(1_000)
+        compose.waitUntil(120_000) { usableLooks(vault) == media(vault) }
+        assertEquals(media(vault), looks(vault))
+        compose.waitUntil(5_000) { !entry.similarIndexer().progress.value.running }
+    }
+
+    /** Going to the home screen doesn't end it either, even with auto-lock set to at once. */
+    @Test
+    fun goingToTheBackgroundKeepsTheScanGoingThenLocks() {
+        val vault = entry.session().openVault!!
+        launch()
+        startScan()
+        entry.autoLock().delayMs = 0
+        try {
+            TestScreen.shell("input keyevent KEYCODE_HOME")
+            Thread.sleep(1_500)
+            assertTrue("leaving Obscura ended the search", entry.session().openVault === vault)
+            val before = looks(vault)
+            val deadline = System.currentTimeMillis() + 120_000
+            while (entry.session().openVault != null && System.currentTimeMillis() < deadline) Thread.sleep(250)
+            assertTrue("the search made no progress in the background", before < media(vault))
+            assertTrue("the vault stayed open after the search", entry.session().openVault == null)
+        } finally {
+            entry.autoLock().delayMs = AutoLock.DEFAULT_DELAY_MS
+        }
+        assertTrue(entry.similarIndexer().progress.value.let { !it.running && it.stopped == null })
+    }
+
+    /** Stop ends it for good, keeping what was read; Keep looking finishes it. */
+    @Test
+    fun stopButtonStopsTheScanAndKeepLookingFinishesIt() {
+        val vault = entry.session().openVault!!
+        launch()
+        startScan()
+        compose.onNodeWithContentDescription("Stop looking").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("STOPPED", substring = true), 10_000)
         val settled = looks(vault)
-        Thread.sleep(3_000)
-        assertEquals("the scan carried on after the screen was left", settled, looks(vault))
+        Thread.sleep(2_000)
+        assertEquals("the scan carried on after Stop", settled, looks(vault))
         assertTrue(settled < media(vault))
-        compose.onNodeWithContentDescription("Find similar").performClick()
-        compose.waitUntilAtLeastOneExists(hasText("LOOKS LIKE THIS"), 120_000)
+        assertEquals("a stopped file was marked unreadable", 0, unreadableLooks(vault))
+        compose.onNodeWithText("Keep looking").performClick()
+        waitForScanToFinish()
         assertEquals(media(vault), usableLooks(vault))
     }
 
@@ -222,7 +281,7 @@ class SimilarInterruptionTest {
         scenario!!.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         Thread.sleep(1_500)
         scenario!!.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
-        compose.waitUntilAtLeastOneExists(hasText("LOOKS LIKE THIS"), 120_000)
+        waitForScanToFinish()
         assertEquals(media(vault), usableLooks(vault))
         scenario!!.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
