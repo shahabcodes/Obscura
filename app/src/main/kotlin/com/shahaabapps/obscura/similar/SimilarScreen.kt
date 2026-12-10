@@ -50,7 +50,7 @@ import com.shahaabapps.obscura.vault.VaultFile
 
 /** Photos, GIFs and videos in the vault that look like one file, found on this phone. */
 @Composable
-fun SimilarScreen(onBack: () -> Unit, onOpen: (VaultFile) -> Unit, viewModel: SimilarViewModel = hiltViewModel()) {
+fun SimilarScreen(onBack: () -> Unit, onOpen: (VaultFile, List<VaultFile>) -> Unit, viewModel: SimilarViewModel = hiltViewModel()) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     // The search keeps the vault open until it's done, and the notification is where it says
     // so (and can be stopped) once Obscura is out of sight: ask for it, as an import does.
@@ -118,7 +118,7 @@ private fun Looking(state: SimilarUi.Looking) {
 }
 
 @Composable
-private fun Results(state: SimilarUi.Results, viewModel: SimilarViewModel, onOpen: (VaultFile) -> Unit) {
+private fun Results(state: SimilarUi.Results, viewModel: SimilarViewModel, onOpen: (VaultFile, List<VaultFile>) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
@@ -213,7 +213,7 @@ private fun Results(state: SimilarUi.Results, viewModel: SimilarViewModel, onOpe
             Column(
                 // Better matches arriving push tiles along; they glide rather than jump.
                 Modifier.animateItem()
-                    .clickable(role = Role.Button) { onOpen(match.file) }
+                    .clickable(role = Role.Button) { onOpen(match.file, state.matches.map { it.file }) }
                     .semantics(mergeDescendants = true) { contentDescription = "${match.file.name}, ${SimilarLogic.label(match.score)}" },
             ) {
                 MediaTile(match.file, viewModel::thumbnail, badge = badge(match.file), radius = 14, modifier = Modifier.fillMaxWidth().aspectRatio(1f))

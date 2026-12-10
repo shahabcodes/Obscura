@@ -152,8 +152,9 @@ fun ObscuraNavHost(
     // locking has something to come back to.
     val here = backStack?.let { entry ->
         entry.destination.route?.let { route ->
-            val id = entry.arguments?.getString("id")
-            if (id != null && route.endsWith("/{id}")) route.removeSuffix("{id}") + id else route
+            // Every argument filled in: the id, and which list it was opened among, if any.
+            val filled = Regex("\\{(\\w+)\\}").replace(route) { m -> entry.arguments?.getString(m.groupValues[1]).orEmpty() }
+            filled.removeSuffix("?in=")
         }
     }
     LaunchedEffect(here, vaultState) {
@@ -172,6 +173,7 @@ fun ObscuraNavHost(
         // Wipe-after-10 destroyed the vault: start over from the welcome screen.
         if (vaultState is VaultState.NoVault && current != null && current != Routes.WELCOME && !current.startsWith("setup") && current != Routes.RESTORE) {
             LastPlace.forget()
+            Lineup.clear()
             navController.navigate(Routes.WELCOME) { popUpTo(0) { inclusive = true } }
         }
     }
@@ -219,22 +221,28 @@ fun ObscuraNavHost(
                 )
             }
             composable(Routes.DUPLICATES) { DuplicatesScreen(onBack = { navController.popBackStack() }) }
-            composable("${Routes.VIEWER}/{id}") { entry ->
+            composable("${Routes.VIEWER}/{id}?in={in}", arguments = listOf(lineupArgument())) { entry ->
+                val within = heldLineup(entry)
                 ViewerScreen(
                     viewModel = hiltViewModel(),
                     startId = entry.arguments?.getString("id").orEmpty(),
+                    within = within,
                     // Only from the viewer itself: when the vault locks its photos vanish, and a
                     // late "nothing left, go back" must not pop the lock screen that replaced it.
                     onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
                     onReel = { id -> navController.navigate("${Routes.REEL}/$id") },
-                    onPlay = { id -> navController.navigate("${Routes.VIDEO}/$id") },
+                    // A video in the same list plays among that list's videos.
+                    // Under a fresh key: the one this viewer came in with may have been let go.
+                    onPlay = { id -> navController.navigate("${Routes.VIDEO}/$id" + Lineup.query(within?.let(Lineup::put))) },
                     onSimilar = { id -> navController.navigate("${Routes.SIMILAR}/$id") },
                 )
             }
-            composable("${Routes.VIDEO}/{id}") { entry ->
+            composable("${Routes.VIDEO}/{id}?in={in}", arguments = listOf(lineupArgument())) { entry ->
+                val within = heldLineup(entry)
                 VideoPlayerScreen(
                     hiltViewModel(),
                     entry.arguments?.getString("id").orEmpty(),
+                    within = within,
                     onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
                     onSimilar = { id -> navController.navigate("${Routes.SIMILAR}/$id") },
                 )
@@ -243,7 +251,7 @@ fun ObscuraNavHost(
                 val gallery: GalleryViewModel = hiltViewModel()
                 com.shahaabapps.obscura.similar.SimilarScreen(
                     onBack = { navController.popBackStack() },
-                    onOpen = { file -> navController.openFile(file, gallery) },
+                    onOpen = { file, among -> navController.openFile(file, gallery, among) },
                 )
             }
             composable(Routes.AUDIO) {
@@ -294,7 +302,7 @@ fun ObscuraNavHost(
                 AlbumScreen(
                     id = entry.arguments?.getString("id").orEmpty(),
                     onBack = { navController.popBackStack() },
-                    onOpenFile = { file -> navController.openFile(file, gallery) },
+                    onOpenFile = { file, among -> navController.openFile(file, gallery, among) },
                 )
             }
             composable(Routes.SECURITY) {
@@ -388,18 +396,49 @@ private fun NavGraphBuilder.unlockScreens(navController: NavHostController, isDe
     }
 }
 
-/** Opens a file in the right screen for its type (from search results or an album). */
-private fun NavHostController.openFile(file: VaultFile, gallery: GalleryViewModel) {
+/**
+ * Opens a file in the right screen for its type (from search results, Find similar or an album).
+ * Given [among], the list it was opened from, swiping moves through just that list, in its order.
+ */
+private fun NavHostController.openFile(file: VaultFile, gallery: GalleryViewModel, among: List<VaultFile>? = null) {
+    val key = among?.let { list -> Lineup.put(list.map { it.id }) }
     when (file.kind) {
         FileKind.PHOTO, FileKind.GIF -> {
-            // The viewer pages through the gallery list, so make sure it isn't filtered away.
+            // The viewer finds its files in the gallery list, so make sure it isn't filtered away.
             gallery.update { it.copy(filter = GalleryFilter.ALL) }
-            navigate("${Routes.VIEWER}/${file.id}")
+            navigate("${Routes.VIEWER}/${file.id}" + Lineup.query(key))
         }
-        FileKind.VIDEO -> navigate("${Routes.VIDEO}/${file.id}")
+        FileKind.VIDEO -> navigate("${Routes.VIDEO}/${file.id}" + Lineup.query(key))
         FileKind.AUDIO -> navigate(Routes.AUDIO)
         FileKind.DOCUMENT, FileKind.OTHER -> navigate("${Routes.DOCUMENT}/${file.id}")
     }
+}
+
+/**
+ * Holds a screen's list for as long as the screen is on the back stack, turning of the phone
+ * included, in memory only. Never in saved state: an album of thousands of files would not fit
+ * in what Android carries across a stop, and the app would be killed on leaving it.
+ */
+class LineupHolder : androidx.lifecycle.ViewModel() {
+    var resolved = false
+    var ids: List<String>? = null
+}
+
+@Composable
+private fun heldLineup(entry: NavBackStackEntry): List<String>? {
+    val holder: LineupHolder = androidx.lifecycle.viewmodel.compose.viewModel(entry)
+    if (!holder.resolved) {
+        holder.ids = Lineup.get(entry.arguments?.getString("in"))
+        holder.resolved = true
+    }
+    return holder.ids
+}
+
+/** The optional key of the list a file was opened among; see [Lineup]. */
+private fun lineupArgument() = androidx.navigation.navArgument("in") {
+    type = androidx.navigation.NavType.StringType
+    nullable = true
+    defaultValue = null
 }
 
 /** Switches tabs without stacking duplicates, keeping Home as the root. */

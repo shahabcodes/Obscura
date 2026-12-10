@@ -176,7 +176,7 @@ fun AlbumEditor(initialName: String, initialColor: Long, action: String, onSubmi
 }
 
 @Composable
-fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile) -> Unit, viewModel: AlbumsViewModel = hiltViewModel()) {
+fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile, List<VaultFile>) -> Unit, viewModel: AlbumsViewModel = hiltViewModel()) {
     val album by remember(id) { viewModel.album(id) }.collectAsState(initial = null)
     val files by remember(id) { viewModel.filesIn(id) }.collectAsState(initial = emptyList())
     var editing by remember { mutableStateOf(false) }
@@ -218,11 +218,11 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile) -> Unit,
             if (file.kind == com.shahaabapps.obscura.vault.FileKind.PHOTO || file.kind == com.shahaabapps.obscura.vault.FileKind.VIDEO) {
                 MediaTile(
                     file, viewModel::thumbnail, badge = null, radius = 8,
-                    modifier = Modifier.aspectRatio(1f).semantics { contentDescription = "${GalleryLogic.typeLabel(file)}, ${file.name}" }.clickable(role = Role.Button) { onOpenFile(file) },
+                    modifier = Modifier.aspectRatio(1f).semantics { contentDescription = "${GalleryLogic.typeLabel(file)}, ${file.name}" }.clickable(role = Role.Button) { onOpenFile(file, files) },
                 )
             } else {
                 Box(
-                    Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(Prism.Surface).clickable(role = Role.Button) { onOpenFile(file) }.padding(8.dp),
+                    Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(Prism.Surface).clickable(role = Role.Button) { onOpenFile(file, files) }.padding(8.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text(file.name, style = PrismType.label, color = Prism.Paper, maxLines = 3) }
             }

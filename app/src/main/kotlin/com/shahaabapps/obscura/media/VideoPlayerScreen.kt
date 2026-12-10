@@ -97,7 +97,14 @@ import java.util.Date
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun VideoPlayerScreen(viewModel: LibraryViewModel, startId: String, onBack: () -> Unit, onSimilar: (String) -> Unit = {}) {
+fun VideoPlayerScreen(
+    viewModel: LibraryViewModel,
+    startId: String,
+    onBack: () -> Unit,
+    onSimilar: (String) -> Unit = {},
+    // Opened from Find similar or an album: the videos in that list, in its order.
+    within: List<String>? = null,
+) {
     val library by viewModel.library.collectAsStateWithLifecycle()
     if (!library.loaded) return
     // Swiping and "Up next" follow the gallery the video was opened from -- its order, its
@@ -105,7 +112,11 @@ fun VideoPlayerScreen(viewModel: LibraryViewModel, startId: String, onBack: () -
     // somewhere the gallery is not showing it, a search or an album, every video is in reach.
     // Settled once: the list under a playing video must not change shape beneath it.
     val fromGallery = remember { library.galleryVideos.any { it.id == startId } }
-    val videos = if (fromGallery) library.galleryVideos else library.videos
+    val videos = when {
+        within != null -> remember(library.videos, within) { com.shahaabapps.obscura.ui.navigation.Lineup.order(within, library.videos) { it.id } }
+        fromGallery -> library.galleryVideos
+        else -> library.videos
+    }
     val factory = remember { viewModel.dataSourceFactory() } ?: return
     val player = rememberVaultPlayer(factory)
     var started by remember { mutableStateOf(false) }

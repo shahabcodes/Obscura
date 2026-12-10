@@ -88,13 +88,22 @@ import java.util.Date
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ViewerScreen(viewModel: GalleryViewModel, startId: String, onBack: () -> Unit, onReel: (String) -> Unit, onPlay: (String) -> Unit, onSimilar: (String) -> Unit = {}) {
+fun ViewerScreen(
+    viewModel: GalleryViewModel,
+    startId: String,
+    onBack: () -> Unit,
+    onReel: (String) -> Unit,
+    onPlay: (String) -> Unit,
+    onSimilar: (String) -> Unit = {},
+    // Opened from Find similar or an album: swipe through just those, in that order.
+    within: List<String>? = null,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     if (state.loading) {
         Box(Modifier.fillMaxSize().background(Prism.Ink))
         return
     }
-    val files = state.flat
+    val files = if (within == null) state.flat else remember(state.flat, within) { com.shahaabapps.obscura.ui.navigation.Lineup.order(within, state.flat) { it.id } }
     if (files.isEmpty()) {
         // The last photo was shredded or filtered away.
         androidx.compose.runtime.LaunchedEffect(Unit) { onBack() }

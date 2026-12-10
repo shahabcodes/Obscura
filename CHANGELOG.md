@@ -8,6 +8,16 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-10
+
+### Changed
+- **Swiping follows where you opened a photo or video from.** Opened from Find similar, swiping moves through the matches, most alike first; opened from an album, through that album, in its order. From Photos it still moves through the whole gallery. A video played from one of those lists moves on to the next video in the same list. The list is held only in memory, the same as where you were when the vault locked: unlocking again puts you back in it, and after Obscura restarts the viewer goes back to swiping the whole gallery.
+
+### Tests
+- Swiping from Photos goes through the gallery; from an album it stays inside the album and stops at its end; from Find similar it goes through the matches in the order they're shown.
+- Journeys: album ends, album videos opened directly and from Play video, shredding, moving out of the album and un-favouriting mid-swipe (never the wrong file), turning the phone, locking by hand, screen off and auto-lock, the decoy, Find similar twenty deep and back out, and Search still swiping the whole gallery.
+- Leaving Obscura from an album of 16,000 files, or from a video played out of one of 7,000, doesn't crash: the list is kept in memory, never in what Android saves when the app is put away, which has a size limit.
+
 ## [0.18.2] - 2026-12-10
 
 ### Security
