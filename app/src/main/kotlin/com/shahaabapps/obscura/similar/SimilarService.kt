@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -34,6 +35,8 @@ class SimilarService : Service() {
     lateinit var indexer: SimilarIndexer
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var following = false
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -48,8 +51,11 @@ class SimilarService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         if (intent?.action == ACTION_STOP) {
             indexer.stop()
+            // Nothing running (the app was restarted under the notification, say): go now.
+            if (!indexer.progress.value.running) stopSelf(startId)
             return START_NOT_STICKY
         }
         ServiceCompat.startForeground(
@@ -58,15 +64,21 @@ class SimilarService : Service() {
             notification(indexer.progress.value),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
         )
+        if (following) return START_NOT_STICKY
+        following = true
         scope.launch {
             indexer.progress
                 .distinctUntilChangedBy { Triple(it.done, it.total, it.running) }
+                // Android drops updates past about five a second; twice a second is plenty.
+                .conflate()
                 .collect { progress ->
                     if (!progress.running) {
                         ServiceCompat.stopForeground(this@SimilarService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        // Only if no newer start arrived: a new run keeps its notification.
+                        stopSelf(lastStartId)
                     } else {
                         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(progress))
+                        kotlinx.coroutines.delay(500)
                     }
                 }
         }

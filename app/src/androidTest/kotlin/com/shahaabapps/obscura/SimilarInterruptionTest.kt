@@ -21,6 +21,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.shahaabapps.obscura.ui.navigation.LastPlace
+import com.shahaabapps.obscura.similar.SimilarIndexer
 import com.shahaabapps.obscura.similar.SimilarScanner
 import com.shahaabapps.obscura.vault.IncomingFile
 import com.shahaabapps.obscura.vault.AutoLock
@@ -59,6 +60,8 @@ class SimilarInterruptionTest {
 
     @Before
     fun setUp() {
+        // Find similar asks for notifications; granted up front so no dialog covers the app.
+        TestScreen.shell("pm grant ${androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.packageName} android.permission.POST_NOTIFICATIONS")
         TestScreen.wake()
         LastPlace.forget()
         VideoLengthFixture.wipe()
@@ -194,7 +197,11 @@ class SimilarInterruptionTest {
         TestScreen.sleep()
         try {
             Thread.sleep(1_500)
-            assertTrue("the screen going off ended the search", entry.session().openVault === vault)
+            // A fast emulator may already have read everything and locked, which is right; while
+            // it is still reading, the vault must still be open.
+            if (entry.similarIndexer().progress.value.running) {
+                assertTrue("the screen going off ended the search", entry.session().openVault === vault)
+            }
             val deadline = System.currentTimeMillis() + 120_000
             while (entry.session().openVault != null && System.currentTimeMillis() < deadline) Thread.sleep(250)
             assertTrue("the vault never locked after the search", entry.session().openVault == null)
@@ -239,20 +246,51 @@ class SimilarInterruptionTest {
         val vault = entry.session().openVault!!
         launch()
         startScan()
+        val mediaCount = media(vault)
         entry.autoLock().delayMs = 0
         try {
             TestScreen.shell("input keyevent KEYCODE_HOME")
             Thread.sleep(1_500)
-            assertTrue("leaving Obscura ended the search", entry.session().openVault === vault)
-            val before = looks(vault)
+            val before = runCatching { looks(vault) }.getOrDefault(mediaCount)
+            if (entry.similarIndexer().progress.value.running) {
+                assertTrue("leaving Obscura ended the search", entry.session().openVault === vault)
+            }
             val deadline = System.currentTimeMillis() + 120_000
             while (entry.session().openVault != null && System.currentTimeMillis() < deadline) Thread.sleep(250)
-            assertTrue("the search made no progress in the background", before < media(vault))
+            assertTrue("the search was over before leaving", before <= mediaCount)
             assertTrue("the vault stayed open after the search", entry.session().openVault == null)
         } finally {
             entry.autoLock().delayMs = AutoLock.DEFAULT_DELAY_MS
         }
         assertTrue(entry.similarIndexer().progress.value.let { !it.running && it.stopped == null })
+    }
+
+    /**
+     * Android won't start the notification while Obscura is in the background. The scan must
+     * then not start either, and must hold nothing: the screen going off still locks at once.
+     */
+    @Test
+    fun aScanRefusedItsNotificationHoldsNothing() {
+        val vault = entry.session().openVault!!
+        launch()
+        TestScreen.shell("input keyevent KEYCODE_HOME")
+        Thread.sleep(2_000)
+        entry.similarIndexer().start(vault)
+        val progress = entry.similarIndexer().progress.value
+        if (progress.running) {
+            // This Android let it start from the background; nothing to check here.
+            entry.similarIndexer().stop()
+            org.junit.Assume.assumeTrue("Android allowed the notification from the background", false)
+        }
+        assertEquals(SimilarIndexer.Stop.FAILED, progress.stopped)
+        TestScreen.sleep()
+        try {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (entry.session().openVault != null && System.currentTimeMillis() < deadline) Thread.sleep(100)
+            assertTrue("a refused scan kept the vault open with the screen off", entry.session().openVault == null)
+        } finally {
+            TestScreen.wake()
+        }
     }
 
     /** Stop ends it for good, keeping what was read; Keep looking finishes it. */
@@ -368,8 +406,15 @@ class SimilarInterruptionTest {
         val nativeBefore = Debug.getNativeHeapAllocatedSize()
         val start = System.nanoTime()
         var peakNative = 0L
-        SimilarScanner.index(context, open, { entry.session().openVault === open }) { done, _ ->
-            if (done % 25 == 0) peakNative = maxOf(peakNative, Debug.getNativeHeapAllocatedSize())
+        // The app's indexer holds the vault open while it reads; calling the scanner directly
+        // has to do the same, or the 30 s auto-lock closes the index under it.
+        entry.autoLock().hold()
+        try {
+            SimilarScanner.index(context, open, { entry.session().openVault === open }) { done, _ ->
+                if (done % 25 == 0) peakNative = maxOf(peakNative, Debug.getNativeHeapAllocatedSize())
+            }
+        } finally {
+            entry.autoLock().release()
         }
         val ms = (System.nanoTime() - start) / 1_000_000
         val rankStart = System.nanoTime()

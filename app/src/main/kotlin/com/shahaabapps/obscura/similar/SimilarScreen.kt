@@ -52,6 +52,20 @@ import com.shahaabapps.obscura.vault.VaultFile
 @Composable
 fun SimilarScreen(onBack: () -> Unit, onOpen: (VaultFile) -> Unit, viewModel: SimilarViewModel = hiltViewModel()) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    // The search keeps the vault open until it's done, and the notification is where it says
+    // so (and can be stopped) once Obscura is out of sight: ask for it, as an import does.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     // Back from a match that was shredded meanwhile: it must not stay listed.
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.forgetGone() }
     Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding()) {
@@ -167,6 +181,8 @@ private fun Results(state: SimilarUi.Results, viewModel: SimilarViewModel, onOpe
                             trackColor = Prism.Ink.copy(alpha = 0.2f),
                             drawStopIndicator = {},
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Text("Carries on if you leave Obscura · vault stays open until done", style = PrismType.label, color = Prism.Ink)
                         Spacer(Modifier.height(8.dp))
                         // Leaving the screen or the app doesn't stop the search; this does.
                         Text(

@@ -91,8 +91,11 @@ object SimilarLogic {
         private val seen = HashSet<String>()
 
         fun offer(id: String, vector: ByteArray) {
-            if (id == skipId || !seen.add(id)) return
+            if (id == skipId || id in seen) return
+            // Only a vector that could be scored counts as seen: one from an older model, read
+            // from the index, must not shut out the fresh one the scan stores for the same file.
             val score = similarity(target, vector) ?: return
+            seen += id
             if (score < minScore) return
             if (best.size < limit) best += Scored(id, score)
             else if (score > best.peek()!!.score) { best.poll(); best += Scored(id, score) }

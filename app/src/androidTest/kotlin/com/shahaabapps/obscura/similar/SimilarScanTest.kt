@@ -198,7 +198,7 @@ class SimilarScanTest {
     private suspend fun search(targetId: String, feed: TestFeed = TestFeed()): List<SimilarScanner.Live> {
         val target = vault.database.files().get(targetId)!!
         val updates = mutableListOf<SimilarScanner.Live>()
-        SimilarScanner.follow(context, vault, target, feed, stillOpen = { session.openVault === vault }, intervalMs = 0) { updates += it }
+        SimilarScanner.follow(context, vault, target, feed, stillOpen = { session.openVault === vault }, intervalMs = 1) { updates += it }
         return updates
     }
 

@@ -8,6 +8,24 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-10
+
+### Security
+- **A search could leave the vault without auto-lock (0.18.1).** If Android refused Find similar's notification (it does when Obscura is already in the background as the search starts), the hold that keeps the vault open for the search was never let go, so neither the screen going off nor the background delay locked the vault until Obscura was closed. Now the notification has to start before the search holds the vault; if it can't, the search doesn't start and says so, with Keep looking to try again.
+- Locking (by hand, panic lock or a wipe) lets go of the vault at once, even while a file is still being read.
+- Stopping a search the instant it started could also leave the vault without auto-lock, with the notification stuck on screen. Stopping now always lets go of the vault and clears the notification.
+- Find similar asks for permission to show notifications, as an import does, so the "vault stays open until done" notice and its Stop button can be seen once Obscura is out of sight. The Similar screen says it too while it's looking.
+
+### Fixed
+- An error such as running out of memory while loading the image model ends the search instead of closing the app.
+- A stopped search's progress can no longer overwrite a newer one's, and the notification no longer disappears when one search ends just as another starts. Stop from a notification left over from before Obscura restarted now clears it.
+- After a future model update, fresh results for a file are no longer shut out by its old ones.
+- The notification updates twice a second instead of for every file, which Android was dropping.
+- The last few files read could be missing from a search's final results.
+
+### Tests
+- A search stopped the instant it starts gives the vault back; screen off and going home mid-search read every file and then lock (at once and after 30 seconds); a search Android won't give a notification holds nothing; two searches at once never list a file twice; nothing about the search reaches an app that isn't an assistive tool, on screen or in the notification. Checked by hand on the release build: background, screen off, both Stop buttons, manual and panic lock, process death, a backup and an import mid-search.
+
 ## [0.18.1] - 2026-12-10
 
 ### Changed

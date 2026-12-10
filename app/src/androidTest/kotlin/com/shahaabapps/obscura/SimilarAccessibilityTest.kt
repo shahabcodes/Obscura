@@ -40,6 +40,8 @@ class SimilarAccessibilityTest {
 
     @Before
     fun setUp() {
+        // Find similar asks for notifications; granted up front so no dialog covers the app.
+        TestScreen.shell("pm grant ${androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.packageName} android.permission.POST_NOTIFICATIONS")
         TestScreen.wake()
         LastPlace.forget()
         VideoLengthFixture.wipe()

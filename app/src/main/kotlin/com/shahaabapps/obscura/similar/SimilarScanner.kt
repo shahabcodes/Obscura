@@ -170,8 +170,21 @@ object SimilarScanner {
                     val next = incoming.tryReceive().getOrNull() ?: break
                     ranker.offer(next.id, next.stored)
                 }
-                onUpdate(Live(progress.done, progress.total, ranker.results(), progress.running, progress.stopped))
-                if (!progress.running) break
+                if (!progress.running) {
+                    // Files the scan stored just before it ended may still be on their way to
+                    // the listener: one last pass over the index catches them (a file already
+                    // ranked is skipped).
+                    var last = ""
+                    while (true) {
+                        val page = dao.pageAfter(last, PAGE)
+                        if (page.isEmpty()) break
+                        page.forEach { ranker.offer(it.id, it.vector) }
+                        last = page.last().id
+                    }
+                    onUpdate(Live(progress.done, progress.total, ranker.results(), false, progress.stopped))
+                    break
+                }
+                onUpdate(Live(progress.done, progress.total, ranker.results(), true, progress.stopped))
                 delay(intervalMs)
             }
         } finally {

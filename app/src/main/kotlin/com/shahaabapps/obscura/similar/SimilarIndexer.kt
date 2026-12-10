@@ -75,6 +75,24 @@ class SimilarIndexer @Inject constructor(
 
     override fun start(vault: OpenVault) = start(vault, startService = true)
 
+    /** Lets go of the current run's hold on the vault, once, however many paths ask. */
+    private var releaseHold: (() -> Unit)? = null
+
+    init {
+        // A lock (by hand, panic, a wipe) ends the scan and lets go of the vault at once, even if
+        // the file being read right now takes a while to give up.
+        scope.launch {
+            session.state.collect { state ->
+                if (state !is com.shahaabapps.obscura.vault.VaultState.Unlocked || state.vault !== jobVault) {
+                    synchronized(this@SimilarIndexer) {
+                        job?.cancel()
+                        releaseHold?.invoke()
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Starts reading whatever [vault]'s index is missing, unless that is already happening.
      * [startService] is off only in tests, which have no notification to show.
@@ -83,13 +101,29 @@ class SimilarIndexer @Inject constructor(
     fun start(vault: OpenVault, startService: Boolean) {
         if (job?.isActive == true && jobVault === vault) return
         job?.cancel()
+        releaseHold?.invoke()
         if (session.openVault !== vault) return
+        // The notification comes first. Android refuses it while Obscura is in the background,
+        // and then the scan must not start: the vault is never held open with nothing to say
+        // so and nothing to stop it from.
+        if (startService) {
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, SimilarService::class.java))
+            } catch (e: Exception) {
+                _progress.value = Progress(stopped = Stop.FAILED)
+                return
+            }
+        }
         jobVault = vault
         val thisRun = ++run
         _progress.value = Progress(running = true)
         autoLock.hold()
-        if (startService) ContextCompat.startForegroundService(context, Intent(context, SimilarService::class.java))
-        job = scope.launch {
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        val release = { if (released.compareAndSet(false, true)) autoLock.release() }
+        releaseHold = release
+        // ATOMIC: a Stop that lands before the scan's first step still runs the finally below,
+        // which is what lets go of the vault and says the scan has ended.
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             var stopped: Stop? = null
             try {
                 SimilarScanner.index(
@@ -97,20 +131,26 @@ class SimilarIndexer @Inject constructor(
                     stillOpen = { session.openVault === vault },
                     backingUp = { backups.state.value.running != null },
                     onLooked = { id, stored -> _looked.emit(Looked(vault, id, stored)) },
-                ) { done, total -> _progress.update { it.copy(done = done, total = total) } }
+                ) { done, total ->
+                    synchronized(this@SimilarIndexer) {
+                        if (run == thisRun) _progress.update { it.copy(done = done, total = total) }
+                    }
+                }
                 if (session.openVault !== vault) stopped = Stop.LOCKED
             } catch (e: SimilarScanner.PausedForBackup) {
                 stopped = Stop.FOR_BACKUP
             } catch (e: CancellationException) {
-                stopped = Stop.BY_USER
-            } catch (e: Exception) {
+                stopped = if (session.openVault === vault) Stop.BY_USER else Stop.LOCKED
+            } catch (e: Throwable) {
+                // Out of memory loading the model, say: the scan ends, the app carries on.
                 stopped = if (session.openVault === vault) Stop.FAILED else Stop.LOCKED
             } finally {
-                autoLock.release()
+                release()
                 // A newer run may already have taken over; only the current one reports.
                 synchronized(this@SimilarIndexer) {
                     if (run == thisRun) {
                         _progress.update { it.copy(running = false, stopped = stopped) }
+                        releaseHold = null
                     }
                 }
             }
