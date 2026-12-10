@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Gif
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Icon
@@ -96,7 +97,7 @@ import java.util.Date
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun VideoPlayerScreen(viewModel: LibraryViewModel, startId: String, onBack: () -> Unit) {
+fun VideoPlayerScreen(viewModel: LibraryViewModel, startId: String, onBack: () -> Unit, onSimilar: (String) -> Unit = {}) {
     val library by viewModel.library.collectAsStateWithLifecycle()
     if (!library.loaded) return
     // Swiping and "Up next" follow the gallery the video was opened from -- its order, its
@@ -286,6 +287,10 @@ fun VideoPlayerScreen(viewModel: LibraryViewModel, startId: String, onBack: () -
             // Pinned like the GIF below: the player may move on while the sheet is open.
             RoundIconButton(Icons.Outlined.Folder, "Album", { albumForId = onPageNow().id }, content = if (onPage.albumId != null) Prism.Sun else Prism.Paper)
             RoundIconButton(Icons.Outlined.Share, "Share", { sharingId = onPageNow().id })
+            RoundIconButton(Icons.Outlined.ImageSearch, "Find similar", {
+                player.pause()
+                onSimilar(onPageNow().id)
+            })
             RoundIconButton(Icons.Outlined.Gif, "Make a GIF", {
                 viewModel.dismissGif()
                 // Pinned here: the player moves on by itself, and the GIF must come from the clip

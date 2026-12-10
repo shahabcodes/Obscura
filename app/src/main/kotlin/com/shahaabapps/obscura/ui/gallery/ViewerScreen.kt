@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Slideshow
@@ -87,7 +88,7 @@ import java.util.Date
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ViewerScreen(viewModel: GalleryViewModel, startId: String, onBack: () -> Unit, onReel: (String) -> Unit, onPlay: (String) -> Unit) {
+fun ViewerScreen(viewModel: GalleryViewModel, startId: String, onBack: () -> Unit, onReel: (String) -> Unit, onPlay: (String) -> Unit, onSimilar: (String) -> Unit = {}) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     if (state.loading) {
         Box(Modifier.fillMaxSize().background(Prism.Ink))
@@ -96,6 +97,13 @@ fun ViewerScreen(viewModel: GalleryViewModel, startId: String, onBack: () -> Uni
     val files = state.flat
     if (files.isEmpty()) {
         // The last photo was shredded or filtered away.
+        androidx.compose.runtime.LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    // Opened for a file that has since gone (shredded from a list still on screen): showing
+    // whichever photo happens to be first would be the wrong one, so go back instead.
+    val startFound = remember { files.any { it.id == startId } }
+    if (!startFound) {
         androidx.compose.runtime.LaunchedEffect(Unit) { onBack() }
         return
     }
@@ -144,6 +152,10 @@ fun ViewerScreen(viewModel: GalleryViewModel, startId: String, onBack: () -> Uni
                     Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(current.takenAt)), style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Paper)
                     Text("%,d OF %,d · %s".format(pager.currentPage + 1, files.size, formatBytes(current.sizeBytes)), style = PrismType.label, color = Prism.Muted)
                 }
+                CircleButton(onClick = { onSimilar(current.id) }) {
+                    Icon(Icons.Outlined.ImageSearch, contentDescription = "Find similar", tint = Prism.Paper)
+                }
+                Spacer(Modifier.width(8.dp))
                 CircleButton(onClick = {
                     if (!current.favorite) burst++
                     viewModel.setFavorite(current, !current.favorite)

@@ -46,6 +46,8 @@ val Components = listOf(
     Component("SQLCipher for Android", "Zetetic LLC", "BSD-style licence", "sqlcipher.txt"),
     Component("Bouncy Castle", "The Legion of the Bouncy Castle Inc.", "MIT licence", "bouncy-castle.txt"),
     Component("Tink", "Google LLC", "Apache License 2.0", "apache-2.0.txt"),
+    Component("LiteRT (TensorFlow Lite)", "Google LLC and The TensorFlow Authors", "Apache License 2.0", "apache-2.0.txt"),
+    Component("MobileNetV3 image model (MediaPipe)", "Google LLC", "Apache License 2.0", "apache-2.0.txt"),
     Component("Lottie for Android", "Airbnb, Inc.", "Apache License 2.0", "apache-2.0.txt"),
     Component("AndroidX, Jetpack Compose, Media3 and Room", "The Android Open Source Project", "Apache License 2.0", "apache-2.0.txt"),
     Component("Hilt and Dagger", "The Dagger Authors", "Apache License 2.0", "apache-2.0.txt"),

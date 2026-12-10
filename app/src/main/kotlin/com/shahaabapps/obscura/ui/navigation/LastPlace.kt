@@ -51,6 +51,7 @@ object LastPlace {
     private fun worthReturningTo(route: String) = route.substringBefore('/') in setOf(
         Routes.GALLERY,
         Routes.VIEWER,
+        Routes.SIMILAR,
         Routes.VIDEO,
         Routes.DOCUMENT,
         Routes.REEL,

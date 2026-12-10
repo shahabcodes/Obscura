@@ -8,6 +8,31 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-10
+
+### Added
+- **Find similar photos and videos, on this phone.** Tap the new Find similar button at the top of the photo viewer, or beside Share in the video player, to see the photos, GIFs and videos in your vault that look most like the one on screen, most alike first. Each match is labelled Nearly the same, Very similar, Similar or A little alike, and tapping one opens it.
+  - A small image model (MobileNetV3, run with LiteRT) is bundled in the app and runs entirely on the phone. Nothing is downloaded or sent anywhere, and Obscura still has no internet permission.
+  - The first search looks at every photo and video once, with a progress count; videos are judged by three frames spread through the clip. Later searches are instant, and new files are looked at the next time you search.
+  - What the model saw of each file is kept only in the encrypted index, is included in backups, and is removed when the file is shredded. The images are decoded in memory only.
+  - The Similar screen is hidden from apps that aren't assistive tools, like every screen past Home.
+
+### Changed
+- The encrypted database moves to version 5 (adds the table for Find similar). Existing vaults upgrade automatically on first unlock.
+- The APK is larger, about 15 MB, for the image model and the library that runs it.
+- Licences lists LiteRT and the MobileNetV3 model (both Apache License 2.0).
+
+### Tests
+- The model run for real on sealed photos and videos: a resized, re-compressed edit is found first, the file is never its own match, videos get a look from their frames, a file that can't be read is marked once and never matched, shredding removes what the model saw, and a vault locking mid-scan marks nothing as unreadable. Each file is looked at only once.
+- Find similar from the photo viewer and from the video player, through to opening a match and coming back to the results.
+- Find similar interrupted: the lock button, screen off and panic lock mid-scan, backing out, rotation, process death, the decoy keeping its own index, a 250-file vault (about 6 seconds on the emulator), a match shredded from the viewer it opened, no plaintext left on disk after a scan, and nothing readable by an app that isn't an assistive tool. Upgrading a 0.17.0 vault and running the model in the release build were checked by hand.
+- Unit tests for scoring, storage, ranking and labels. Labels were set from real photos: re-saved, cropped, flipped or brightened copies scored 0.83 and up, while nine in ten unrelated pairs stayed under 0.45.
+
+### Notes
+- Searching while a backup runs waits for it: Find similar asks you to try again once the backup has finished, so it never writes to the index while the backup copies it.
+- A match shredded from the viewer it opened drops off the results when you come back, rather than opening a different photo. Locking on the Similar screen returns you there on unlock, and the search picks up where it stopped.
+- A file too big to look at, or one still being imported, is skipped and tried again next time rather than marked unreadable.
+
 ## [0.17.0] - 2026-12-01
 
 ### Changed

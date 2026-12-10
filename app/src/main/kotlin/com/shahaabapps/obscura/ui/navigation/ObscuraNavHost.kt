@@ -69,6 +69,7 @@ object Routes {
     const val HOME = "home"
     const val GALLERY = "gallery"
     const val VIEWER = "viewer"
+    const val SIMILAR = "similar"
     const val REEL = "reel"
     const val VIDEO = "video"
     const val DOCUMENT = "document"
@@ -227,10 +228,23 @@ fun ObscuraNavHost(
                     onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
                     onReel = { id -> navController.navigate("${Routes.REEL}/$id") },
                     onPlay = { id -> navController.navigate("${Routes.VIDEO}/$id") },
+                    onSimilar = { id -> navController.navigate("${Routes.SIMILAR}/$id") },
                 )
             }
             composable("${Routes.VIDEO}/{id}") { entry ->
-                VideoPlayerScreen(hiltViewModel(), entry.arguments?.getString("id").orEmpty(), onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() })
+                VideoPlayerScreen(
+                    hiltViewModel(),
+                    entry.arguments?.getString("id").orEmpty(),
+                    onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
+                    onSimilar = { id -> navController.navigate("${Routes.SIMILAR}/$id") },
+                )
+            }
+            composable("${Routes.SIMILAR}/{id}") {
+                val gallery: GalleryViewModel = hiltViewModel()
+                com.shahaabapps.obscura.similar.SimilarScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpen = { file -> navController.openFile(file, gallery) },
+                )
             }
             composable(Routes.AUDIO) {
                 AudioScreen(hiltViewModel(), onBack = { navController.popBackStack() }, onImport = { navController.navigateToTab(Routes.IMPORT) })

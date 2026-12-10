@@ -89,6 +89,7 @@ class FileStore(
 
     suspend fun delete(file: VaultFile) {
         dao.delete(file.id)
+        dao.deleteEmbedding(file.id)
         blobFile(file.id).delete()
     }
 

@@ -47,6 +47,21 @@ data class VaultFile(
     override fun hashCode() = id.hashCode()
 }
 
+/**
+ * What a photo or video looks like to the on-device image model, for finding similar ones.
+ * [vector] is a version byte followed by the model's output, normalised and stored as signed
+ * bytes; a lone version byte means the file was tried and has nothing to compare (a damaged
+ * video, say), so it isn't tried again on every scan. Lives only inside the encrypted database.
+ */
+@Entity(tableName = "embeddings")
+data class FileEmbedding(
+    @PrimaryKey val id: String,
+    @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val vector: ByteArray,
+) {
+    override fun equals(other: Any?) = other is FileEmbedding && other.id == id && other.vector.contentEquals(vector)
+    override fun hashCode() = id.hashCode()
+}
+
 data class KindTotal(val kind: FileKind, val count: Int, val bytes: Long)
 
 /** A named group of files. Names live only inside the encrypted database. */
@@ -117,6 +132,10 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE id = :id")
     suspend fun get(id: String): VaultFile?
 
+    /** Callers pass at most [BULK_CHUNK] ids at a time. */
+    @Query("SELECT * FROM files WHERE id IN (:ids)")
+    suspend fun getAll(ids: List<String>): List<VaultFile>
+
     @Query("SELECT * FROM files ORDER BY takenAt DESC")
     fun observeAll(): Flow<List<VaultFile>>
 
@@ -128,6 +147,10 @@ interface FileDao {
 
     @Query("DELETE FROM files WHERE id = :id")
     suspend fun delete(id: String)
+
+    /** A shredded file's look must go with it. */
+    @Query("DELETE FROM embeddings WHERE id = :id")
+    suspend fun deleteEmbedding(id: String)
 
     @Query("UPDATE files SET favorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: String, favorite: Boolean)
@@ -176,19 +199,48 @@ interface FileDao {
     fun search(pattern: String): Flow<List<VaultFile>>
 }
 
+@Dao
+interface EmbeddingDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(embedding: FileEmbedding)
+
+    @Query("SELECT vector FROM embeddings WHERE id = :id")
+    suspend fun vector(id: String): ByteArray?
+
+    /**
+     * Photos, GIFs and videos the current model ([versionHex], e.g. "01") hasn't looked at yet,
+     * oldest sealed first. Looks from an older model count as not looked at.
+     */
+    @Query("SELECT f.* FROM files f LEFT JOIN embeddings e ON e.id = f.id WHERE (e.id IS NULL OR hex(substr(e.vector, 1, 1)) != :versionHex) AND f.kind IN ('PHOTO', 'GIF', 'VIDEO') ORDER BY f.sealedAt")
+    suspend fun pending(versionHex: String): List<VaultFile>
+
+    /** Stores a look only while its file is still there, so a shred racing a scan leaves nothing. */
+    @Query("INSERT OR REPLACE INTO embeddings (id, vector) SELECT :id, :vector WHERE EXISTS (SELECT 1 FROM files WHERE id = :id)")
+    suspend fun putIfPresent(id: String, vector: ByteArray)
+
+    /** One page of looks, walked by id so a large vault is never held in memory at once. */
+    @Query("SELECT e.* FROM embeddings e INNER JOIN files f ON f.id = e.id WHERE e.id > :afterId ORDER BY e.id LIMIT :limit")
+    suspend fun pageAfter(afterId: String, limit: Int): List<FileEmbedding>
+
+    /** Looks left behind by files that are gone (removed before this table existed, or mid-shred). */
+    @Query("DELETE FROM embeddings WHERE id NOT IN (SELECT id FROM files)")
+    suspend fun dropOrphans()
+}
+
 /** "50% off_sale" → "%50\% off\_sale%": matches the text literally anywhere in a name. */
 fun likePattern(query: String): String =
     "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 @Database(
-    entities = [VaultFile::class, Album::class],
-    version = 4,
+    entities = [VaultFile::class, Album::class, FileEmbedding::class],
+    version = 5,
     exportSchema = true,
-    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3)],
+    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5)],
 )
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun files(): FileDao
     abstract fun albums(): AlbumDao
+    abstract fun embeddings(): EmbeddingDao
 
     companion object {
         init {
