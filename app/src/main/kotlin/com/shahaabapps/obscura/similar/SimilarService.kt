@@ -43,8 +43,8 @@ class SimilarService : Service() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Finding similar", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Progress while Find similar looks through your photos and videos"
+            NotificationChannel(CHANNEL, "Reading photos", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Progress while Obscura reads your photos and videos for Find similar and search"
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
             },
         )
@@ -108,7 +108,7 @@ class SimilarService : Service() {
         val percent = if (progress.total == 0) 0 else progress.done * 100 / progress.total
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_seal)
-            .setContentTitle("Finding similar")
+            .setContentTitle("Reading photos for search")
             .setContentText("%,d of %,d · vault stays open until done".format(progress.done, progress.total))
             .setProgress(100, percent, progress.total == 0)
             .setOngoing(true)

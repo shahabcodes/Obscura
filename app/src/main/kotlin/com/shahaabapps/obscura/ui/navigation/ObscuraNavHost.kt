@@ -109,6 +109,8 @@ fun ObscuraNavHost(
     navController: NavHostController = rememberNavController(),
 ) {
     val vaultState by session.state.collectAsStateWithLifecycle()
+    // The lock screen is up over a vault that background work still holds open.
+    val covered by session.covered.collectAsStateWithLifecycle()
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
 
@@ -116,7 +118,7 @@ fun ObscuraNavHost(
         when (session.state.value) {
             VaultState.NoVault -> Routes.WELCOME
             VaultState.Locked -> Routes.UNLOCK
-            is VaultState.Unlocked -> Routes.HOME
+            is VaultState.Unlocked -> if (session.covered.value) Routes.UNLOCK else Routes.HOME
         }
     }
 
@@ -157,7 +159,8 @@ fun ObscuraNavHost(
             filled.removeSuffix("?in=")
         }
     }
-    LaunchedEffect(here, vaultState) {
+    LaunchedEffect(here, vaultState, covered) {
+        if (covered) return@LaunchedEffect
         (vaultState as? VaultState.Unlocked)?.let { open ->
             LastPlace.remember(here, open.vault.isDecoy)
         }
@@ -166,8 +169,9 @@ fun ObscuraNavHost(
     // Whenever the vault locks (auto-lock, screen off, lock button), drop every screen that
     // showed vault content and return to the lock screen. Nothing of the vault may sit behind
     // the lock screen, so where the user was is held separately rather than on the back stack.
-    LaunchedEffect(vaultState, current) {
-        if (vaultState is VaultState.Locked && current != null && current !in Routes.lockedSafe) {
+    LaunchedEffect(vaultState, current, covered) {
+        val showsLock = vaultState is VaultState.Locked || (vaultState is VaultState.Unlocked && covered)
+        if (showsLock && current != null && current !in Routes.lockedSafe) {
             navController.navigate(Routes.UNLOCK) { popUpTo(0) { inclusive = true } }
         }
         // Wipe-after-10 destroyed the vault: start over from the welcome screen.
@@ -292,7 +296,7 @@ fun ObscuraNavHost(
             }
             composable(Routes.SEARCH) {
                 val gallery: GalleryViewModel = hiltViewModel()
-                SearchScreen(onOpen = { file -> navController.openFile(file, gallery) })
+                SearchScreen(onOpen = { file, among -> navController.openFile(file, gallery, among) })
             }
             composable(Routes.ALBUMS) {
                 AlbumsScreen(onOpenAlbum = { id -> navController.navigate("${Routes.ALBUM}/$id") })

@@ -27,6 +27,13 @@
         android:theme="@style/Theme.Obscura"
         tools:targetApi="31">
 
+        <!-- ONNX Runtime ships a provider that starts Microsoft's telemetry client at every launch.
+             Obscura never allows it; verify*NoNetwork fails the build if it comes back. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

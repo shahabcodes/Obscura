@@ -89,6 +89,8 @@ android {
         buildConfig = true
     }
     packaging {
+        // Compressed in the APK and unpacked at install: ONNX Runtime alone is 80 MB stored flat.
+        jniLibs.useLegacyPackaging = true
         resources.excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
     }
 }
@@ -96,6 +98,10 @@ android {
 // The vault must never be able to reach the network. Fail the build if any library
 // slips a network permission into the merged manifest.
 androidComponents {
+    // Debug builds keep native libraries flat, so the test APK still fits on a small emulator.
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(false)
+    }
     onVariants { variant ->
         val manifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
         val variantName = variant.name.replaceFirstChar { it.uppercase() }
@@ -108,7 +114,11 @@ androidComponents {
                 val banned = listOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE")
                 val leaked = banned.filter { text.contains("\"$it\"") }
                 check(leaked.isEmpty()) { "Network permission(s) found in merged manifest: $leaked" }
-                println("verify${variantName}NoNetwork: OK, no network permissions")
+                // Libraries that phone home tend to start themselves through a provider.
+                val telemetry = listOf("TelemetryInitializer", "onnxruntime_telemetry")
+                    .filter { text.contains(it) }
+                check(telemetry.isEmpty()) { "Telemetry component(s) found in merged manifest: $telemetry" }
+                println("verify${variantName}NoNetwork: OK, no network permissions or telemetry providers")
             }
         }
         tasks.matching { it.name == "assemble$variantName" }.configureEach { dependsOn(verify) }
@@ -134,6 +144,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.lottie.compose)
     implementation(libs.litert)
+    implementation(libs.onnxruntime.android)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)

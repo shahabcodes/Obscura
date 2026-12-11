@@ -64,6 +64,15 @@ class AutoLock @Inject constructor(
     }
 
     fun start() {
+        // Unlocked again over work still holding the vault: the user is back, the lock is settled.
+        session.onUncovered = {
+            onMain {
+                lockPending = false
+                pendingFromScreen = false
+                screenWentOff = false
+                awaySince = 0L
+            }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
         ContextCompat.registerReceiver(
             context,
@@ -127,6 +136,9 @@ class AutoLock @Inject constructor(
         if (holds > 0 || (briefHolds > 0 && !screen)) {
             lockPending = true
             pendingFromScreen = pendingFromScreen || screen
+            // Work holding the vault keeps its keys, but the vault itself is hidden now: the
+            // lock screen goes up as it would have, and the real lock follows when the work ends.
+            if (holds > 0) session.cover()
         } else {
             lockAndClear()
         }

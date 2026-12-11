@@ -71,6 +71,8 @@ class OrganizeFlowTest {
 
     @Before
     fun setUp() {
+        // Typing a search may start reading photos, which asks to show its notification.
+        TestScreen.shell("pm grant ${androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.packageName} android.permission.POST_NOTIFICATIONS")
         wipe()
         runBlocking {
             entry.session().create(passphrase.toCharArray())
@@ -93,7 +95,7 @@ class OrganizeFlowTest {
         compose.onNodeWithContentDescription("Search").performClick()
         compose.waitUntilAtLeastOneExists(hasContentDescription("Search the vault"), 5_000)
         compose.onNodeWithContentDescription("Search the vault").performTextInput("TAX")
-        compose.waitUntilAtLeastOneExists(hasText("1 RESULT"), 5_000)
+        compose.waitUntilAtLeastOneExists(hasText("NAMES · 1"), 5_000)
         compose.onNodeWithText("Tax return 2025.txt").performClick()
         compose.waitUntilAtLeastOneExists(hasText("tax id 1234"), 10_000)
     }

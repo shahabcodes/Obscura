@@ -97,6 +97,23 @@ class VaultSession @Inject constructor(
 
     val openVault: OpenVault? get() = (_state.value as? VaultState.Unlocked)?.vault
 
+    private val _covered = MutableStateFlow(false)
+
+    /**
+     * True while the lock screen is up over a vault that background work (an import, a scan)
+     * still holds open. The keys stay in memory for that work, but nothing of the vault is shown
+     * until the user unlocks again; when the work lets go first, the vault really locks.
+     */
+    val covered: StateFlow<Boolean> = _covered.asStateFlow()
+
+    /** Called (on any thread) when unlocking takes the lock screen away from a [covered] vault. */
+    @Volatile var onUncovered: (() -> Unit)? = null
+
+    /** Puts the lock screen up over the open vault without closing it. */
+    fun cover() {
+        if (openVault != null) _covered.value = true
+    }
+
     /** The store of whichever vault is open, or the real one while locked. */
     private val currentStore: VaultStore get() = openVault?.store ?: store
 
@@ -349,7 +366,7 @@ class VaultSession @Inject constructor(
         try {
             val keys = QuickUnlock.unlockWithBiometric(sealed, store.readHeader().vaultId, authorizedCipher)
             lockout.recordSuccess()
-            open(keys, store, isDecoy = false)
+            openOrUncover(keys, store, isDecoy = false)
             UnlockResult.Success
         } catch (e: Exception) {
             UnlockResult.Failed("Fingerprint unlock failed. Use your PIN or passphrase.")
@@ -396,6 +413,7 @@ class VaultSession @Inject constructor(
     fun lock() {
         val vault = openVault ?: return
         _state.value = VaultState.Locked
+        _covered.value = false
         vault.close()
     }
 
@@ -469,7 +487,7 @@ class VaultSession @Inject constructor(
                     return@withContext failure()
                 }
                 lockout.recordSuccess()
-                open(keys, if (decoy) decoyStore else store, decoy)
+                openOrUncover(keys, if (decoy) decoyStore else store, decoy)
                 UnlockResult.Success
             } catch (e: DeviceKeyLostException) {
                 UnlockResult.Failed("PIN unlock was reset on this phone. Use your passphrase, then set a new PIN in Security.")
@@ -481,6 +499,25 @@ class VaultSession @Inject constructor(
         }
 
     private fun bindingFor(vault: OpenVault) = if (vault.isDecoy) decoyPinBinding else pinBinding
+
+    /**
+     * Opens the vault [keys] belong to. If the lock screen was only covering an open vault, the
+     * same vault is simply shown again (its background work carries on); the other vault (the
+     * decoy, or the real one from the decoy) closes the covered one first.
+     */
+    private fun openOrUncover(keys: VaultKeys, target: VaultStore, isDecoy: Boolean) {
+        val already = openVault
+        if (already != null) {
+            if (already.store.root == target.root) {
+                keys.close()
+                _covered.value = false
+                onUncovered?.invoke()
+                return
+            }
+            lock()
+        }
+        open(keys, target, isDecoy)
+    }
 
     private fun open(keys: VaultKeys, target: VaultStore, isDecoy: Boolean) {
         val dbKey = keys.deriveKey("index-db")

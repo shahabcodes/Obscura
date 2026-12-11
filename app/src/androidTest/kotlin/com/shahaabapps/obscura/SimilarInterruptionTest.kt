@@ -408,13 +408,11 @@ class SimilarInterruptionTest {
         var peakNative = 0L
         // The app's indexer holds the vault open while it reads; calling the scanner directly
         // has to do the same, or the 30 s auto-lock closes the index under it.
+        // Held for the whole test: the ranking and repeat scans below need the vault open too.
         entry.autoLock().hold()
         try {
-            SimilarScanner.index(context, open, { entry.session().openVault === open }) { done, _ ->
-                if (done % 25 == 0) peakNative = maxOf(peakNative, Debug.getNativeHeapAllocatedSize())
-            }
-        } finally {
-            entry.autoLock().release()
+        SimilarScanner.index(context, open, { entry.session().openVault === open }) { done, _ ->
+            if (done % 25 == 0) peakNative = maxOf(peakNative, Debug.getNativeHeapAllocatedSize())
         }
         val ms = (System.nanoTime() - start) / 1_000_000
         val rankStart = System.nanoTime()
@@ -440,6 +438,9 @@ class SimilarInterruptionTest {
         val afterRepeats = Debug.getNativeHeapAllocatedSize()
         Log.i("SimilarLarge", "native afterFirst=${afterFirst / 1_048_576}MB afterRepeats=${afterRepeats / 1_048_576}MB")
         assertTrue("native heap grew by ${(afterRepeats - afterFirst) / 1_048_576} MB over 5 scans", afterRepeats - afterFirst < 40L * 1_048_576)
+        } finally {
+            entry.autoLock().release()
+        }
     }
 
     /** No plaintext left in cache or files after a scan with a video in it. */

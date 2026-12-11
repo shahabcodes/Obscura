@@ -62,6 +62,20 @@ data class FileEmbedding(
     override fun hashCode() = id.hashCode()
 }
 
+/**
+ * What a photo or video means to the on-device search model, so typed words can find it. Same
+ * layout as [FileEmbedding]: a version byte, then the vector as signed bytes, or a lone version
+ * byte for a file the model couldn't read. Lives only inside the encrypted database.
+ */
+@Entity(tableName = "clip_embeddings")
+data class ClipEmbedding(
+    @PrimaryKey val id: String,
+    @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val vector: ByteArray,
+) {
+    override fun equals(other: Any?) = other is ClipEmbedding && other.id == id && other.vector.contentEquals(vector)
+    override fun hashCode() = id.hashCode()
+}
+
 data class KindTotal(val kind: FileKind, val count: Int, val bytes: Long)
 
 /** A named group of files. Names live only inside the encrypted database. */
@@ -152,6 +166,10 @@ interface FileDao {
     @Query("DELETE FROM embeddings WHERE id = :id")
     suspend fun deleteEmbedding(id: String)
 
+    /** And what the search model saw in it. */
+    @Query("DELETE FROM clip_embeddings WHERE id = :id")
+    suspend fun deleteClipEmbedding(id: String)
+
     @Query("UPDATE files SET favorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: String, favorite: Boolean)
 
@@ -214,6 +232,17 @@ interface EmbeddingDao {
     @Query("SELECT f.* FROM files f LEFT JOIN embeddings e ON e.id = f.id WHERE (e.id IS NULL OR hex(substr(e.vector, 1, 1)) != :versionHex) AND f.kind IN ('PHOTO', 'GIF', 'VIDEO') ORDER BY f.sealedAt")
     suspend fun pending(versionHex: String): List<VaultFile>
 
+    /**
+     * Photos, GIFs and videos missing a current look from either model: the similarity one
+     * ([similarHex]) or the search one ([clipHex]). Oldest sealed first.
+     */
+    @Query(
+        "SELECT f.* FROM files f LEFT JOIN embeddings e ON e.id = f.id LEFT JOIN clip_embeddings c ON c.id = f.id " +
+            "WHERE (e.id IS NULL OR hex(substr(e.vector, 1, 1)) != :similarHex OR c.id IS NULL OR hex(substr(c.vector, 1, 1)) != :clipHex) " +
+            "AND f.kind IN ('PHOTO', 'GIF', 'VIDEO') ORDER BY f.sealedAt",
+    )
+    suspend fun pendingEither(similarHex: String, clipHex: String): List<VaultFile>
+
     /** Stores a look only while its file is still there, so a shred racing a scan leaves nothing. */
     @Query("INSERT OR REPLACE INTO embeddings (id, vector) SELECT :id, :vector WHERE EXISTS (SELECT 1 FROM files WHERE id = :id)")
     suspend fun putIfPresent(id: String, vector: ByteArray)
@@ -225,6 +254,27 @@ interface EmbeddingDao {
     /** Looks left behind by files that are gone (removed before this table existed, or mid-shred). */
     @Query("DELETE FROM embeddings WHERE id NOT IN (SELECT id FROM files)")
     suspend fun dropOrphans()
+
+    @Query("SELECT vector FROM clip_embeddings WHERE id = :id")
+    suspend fun clipVector(id: String): ByteArray?
+
+    /** Stores a search look only while its file is still there. */
+    @Query("INSERT OR REPLACE INTO clip_embeddings (id, vector) SELECT :id, :vector WHERE EXISTS (SELECT 1 FROM files WHERE id = :id)")
+    suspend fun putClipIfPresent(id: String, vector: ByteArray)
+
+    /** One page of search looks, walked by id. */
+    @Query("SELECT c.* FROM clip_embeddings c INNER JOIN files f ON f.id = c.id WHERE c.id > :afterId ORDER BY c.id LIMIT :limit")
+    suspend fun clipPageAfter(afterId: String, limit: Int): List<ClipEmbedding>
+
+    @Query("DELETE FROM clip_embeddings WHERE id NOT IN (SELECT id FROM files)")
+    suspend fun dropClipOrphans()
+
+    /** Photos, GIFs and videos, and how many of them the search model has a current look at. */
+    @Query("SELECT COUNT(*) FROM files WHERE kind IN ('PHOTO', 'GIF', 'VIDEO')")
+    suspend fun mediaCount(): Int
+
+    @Query("SELECT COUNT(*) FROM clip_embeddings c INNER JOIN files f ON f.id = c.id WHERE hex(substr(c.vector, 1, 1)) = :clipHex")
+    suspend fun clipCount(clipHex: String): Int
 }
 
 /** "50% off_sale" → "%50\% off\_sale%": matches the text literally anywhere in a name. */
@@ -232,10 +282,10 @@ fun likePattern(query: String): String =
     "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 @Database(
-    entities = [VaultFile::class, Album::class, FileEmbedding::class],
-    version = 5,
+    entities = [VaultFile::class, Album::class, FileEmbedding::class, ClipEmbedding::class],
+    version = 6,
     exportSchema = true,
-    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5)],
+    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6)],
 )
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun files(): FileDao

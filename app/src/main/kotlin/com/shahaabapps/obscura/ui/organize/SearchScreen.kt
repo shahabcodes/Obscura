@@ -1,5 +1,10 @@
 package com.shahaabapps.obscura.ui.organize
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -9,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,18 +33,25 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shahaabapps.obscura.similar.PhotoMatches
+import com.shahaabapps.obscura.similar.PhotoSearchViewModel
+import com.shahaabapps.obscura.similar.SimilarIndexer
 import com.shahaabapps.obscura.ui.components.EmptyState
 import com.shahaabapps.obscura.ui.components.SecretField
 import com.shahaabapps.obscura.ui.gallery.MediaTile
@@ -51,10 +64,32 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun SearchScreen(onOpen: (VaultFile) -> Unit, viewModel: SearchViewModel = hiltViewModel()) {
+fun SearchScreen(
+    onOpen: (VaultFile, List<VaultFile>?) -> Unit,
+    viewModel: SearchViewModel = hiltViewModel(),
+    photos: PhotoSearchViewModel = hiltViewModel(),
+) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val kind by viewModel.kind.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
+    val looks by photos.matches.collectAsStateWithLifecycle()
+    val scan by photos.progress.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(query) { photos.query.value = query }
+    // The first search typed reads any photos the model hasn't seen yet, in the background.
+    val typing = query.trim().length >= PhotoSearchViewModel.MIN_LENGTH
+    LaunchedEffect(typing) {
+        if (!typing) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        photos.readMissing()
+    }
+    val pictures = kind.kinds == null || FileKind.PHOTO in kind.kinds!! || FileKind.VIDEO in kind.kinds!!
+    val shownLooks = if (!pictures || looks.query != query) emptyList() else looks.files.filter { kind.kinds == null || it.kind in kind.kinds!! }
 
     Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
@@ -64,7 +99,7 @@ fun SearchScreen(onOpen: (VaultFile) -> Unit, viewModel: SearchViewModel = hiltV
             label = "Search the vault",
             value = query,
             onValueChange = { viewModel.query.value = it },
-            placeholder = "Names, like \"passport\" or \"2024\"",
+            placeholder = "Names, or what's in a photo, like \"beach\"",
             revealable = false,
             monospace = false,
             keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
@@ -90,20 +125,97 @@ fun SearchScreen(onOpen: (VaultFile) -> Unit, viewModel: SearchViewModel = hiltV
         }
         Spacer(Modifier.height(12.dp))
         when {
-            query.isBlank() -> Hint("Search runs inside the encrypted index on this phone. Nothing is sent anywhere.")
-            results.searched && results.files.isEmpty() -> EmptyState("No matches.", Modifier.padding(top = 12.dp), text = "Nothing sealed matches \"${query.trim()}\".")
-            else -> {
-                Text(
-                    "%,d RESULT%s".format(results.files.size, if (results.files.size == 1) "" else "S"),
-                    style = PrismType.label,
-                    color = Prism.Muted,
-                )
-                LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp)) {
-                    items(results.files, key = { it.id }) { file -> ResultRow(file, viewModel) { onOpen(file) } }
+            query.isBlank() -> Hint("Search runs inside the encrypted index on this phone. Type a name, or describe what's in a photo or video. Nothing is sent anywhere.")
+            results.searched && results.files.isEmpty() && shownLooks.isEmpty() && !(pictures && typing && (scan.running || looks.query != query)) ->
+                EmptyState("No matches.", Modifier.padding(top = 12.dp), text = "Nothing sealed matches \"${query.trim()}\".")
+            else -> LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
+                if (pictures && typing) {
+                    item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, query, photos) }
+                    items(shownLooks.chunked(4), key = { row -> "looks-" + row.first().id }) { row ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { file ->
+                                Box(
+                                    Modifier.weight(1f).clickable(role = Role.Button) { onOpen(file, shownLooks) }
+                                        .semantics { contentDescription = "${file.kind.name.lowercase()}, ${file.name}" },
+                                ) {
+                                    MediaTile(file, photos::thumbnail, badge = badgeFor(file), radius = 12, modifier = Modifier.fillMaxWidth().aspectRatio(1f))
+                                }
+                            }
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+                if (results.files.isNotEmpty()) {
+                    item(key = "names-header") {
+                        Text(
+                            "NAMES · %,d".format(results.files.size),
+                            style = PrismType.label,
+                            color = Prism.Muted,
+                            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                        )
+                    }
+                    items(results.files, key = { it.id }) { file -> ResultRow(file, viewModel) { onOpen(file, null) } }
                 }
             }
         }
     }
+}
+
+/** What the photo search found, and how much of the vault it has read so far. */
+@Composable
+private fun LooksHeader(looks: PhotoMatches, count: Int, scan: SimilarIndexer.Progress, query: String, photos: PhotoSearchViewModel) {
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+        val current = looks.query == query && looks.searched
+        Text(
+            when {
+                !current -> "IN YOUR PHOTOS · LOOKING…"
+                looks.failed -> "IN YOUR PHOTOS · UNAVAILABLE"
+                count == 0 -> "IN YOUR PHOTOS · NOTHING CLOSE"
+                else -> "IN YOUR PHOTOS · %,d".format(count)
+            },
+            style = PrismType.label,
+            color = Prism.Muted,
+        )
+        val unread = current && looks.read < looks.media
+        if (scan.running || unread) {
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (scan.running && scan.total > 0) "Reading photos · %,d / %,d · carries on if you leave".format(scan.done, scan.total)
+                    else if (scan.running) "Reading photos…"
+                    else "%,d of %,d photos and videos read".format(looks.read, looks.media),
+                    style = PrismType.label,
+                    color = Prism.Paper,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (scan.running) "Stop" else "Read the rest",
+                    style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
+                    color = Prism.Ink,
+                    modifier = Modifier.clip(CircleShape).background(Prism.Paper)
+                        .clickable(role = Role.Button) { if (scan.running) photos.stop() else photos.readMissing() }
+                        .semantics { contentDescription = if (scan.running) "Stop reading photos" else "Read the rest of the photos" }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            if (scan.running && scan.total > 0) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { scan.done.toFloat() / scan.total },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                    color = Prism.Sun,
+                    trackColor = Prism.Surface,
+                    drawStopIndicator = {},
+                )
+            }
+        }
+    }
+}
+
+private fun badgeFor(file: VaultFile): String? = when (file.kind) {
+    FileKind.VIDEO -> "VIDEO"
+    FileKind.GIF -> "GIF"
+    else -> null
 }
 
 @Composable

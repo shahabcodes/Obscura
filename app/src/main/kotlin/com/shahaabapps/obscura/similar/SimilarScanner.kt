@@ -42,45 +42,59 @@ object SimilarScanner {
         vault: OpenVault,
         stillOpen: () -> Boolean,
         backingUp: () -> Boolean = { false },
-        /** Told about each file as it's stored, with what was stored for it. */
+        /** Told about each file as it's stored, with what was stored for it by Find similar's model. */
         onLooked: suspend (id: String, stored: ByteArray) -> Unit = { _, _ -> },
         onProgress: suspend (done: Int, total: Int) -> Unit,
     ) = withContext(Dispatchers.Default) {
         val dao = vault.database.embeddings()
         if (backingUp()) throw PausedForBackup()
         dao.dropOrphans()
-        val pending = dao.pending(SimilarLogic.VERSION_HEX)
+        dao.dropClipOrphans()
+        val pending = dao.pendingEither(SimilarLogic.VERSION_HEX, TextSearchLogic.VERSION_HEX)
         onProgress(0, pending.size)
         if (pending.isEmpty()) return@withContext
-        Embedder(context).use { model ->
-            pending.forEachIndexed { index, file ->
-                coroutineContext.ensureActive()
-                if (backingUp()) throw PausedForBackup()
-                var outOfMemory = false
-                val vector = try {
-                    look(vault, model, file)
-                } catch (e: OutOfMemoryError) {
-                    // Too big to look at right now; skipped, not marked, so it's tried again.
-                    outOfMemory = true
-                    null
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    null
+        Embedder(context).use { similar ->
+            ClipImage(context).use { search ->
+                pending.forEachIndexed { index, file ->
+                    coroutineContext.ensureActive()
+                    if (backingUp()) throw PausedForBackup()
+                    // Each model is asked only for what it hasn't stored yet; a marked-unreadable
+                    // file counts as stored.
+                    val needSimilar = dao.vector(file.id)?.firstOrNull() != SimilarLogic.VERSION
+                    val needSearch = dao.clipVector(file.id)?.firstOrNull() != TextSearchLogic.VERSION
+                    var outOfMemory = false
+                    var similarLook: FloatArray? = null
+                    var searchLook: FloatArray? = null
+                    try {
+                        look(vault, file) { pictures ->
+                            if (needSimilar) similarLook = SimilarLogic.average(pictures.map(similar::embed))
+                            if (needSearch) searchLook = SimilarLogic.average(pictures.map(search::embed))
+                        }
+                    } catch (e: OutOfMemoryError) {
+                        // Too big to look at right now; skipped, not marked, so it's tried again.
+                        outOfMemory = true
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        // A full disk isn't the file's fault: skip it, don't mark it unreadable.
+                        if (outOfSpace(e)) outOfMemory = true
+                    }
+                    // Only a file whose sealed blob is really there is unreadable; one still being
+                    // imported is tried again next time. A vault locking mid-scan marks nothing.
+                    val markable = !outOfMemory && stillOpen() && vault.files.blobFile(file.id).exists()
+                    if (!outOfMemory && !stillOpen()) return@withContext
+                    if (needSimilar) {
+                        val stored = similarLook?.let(SimilarLogic::encode) ?: SimilarLogic.unreadable().takeIf { markable }
+                        if (stored != null) {
+                            dao.putIfPresent(file.id, stored)
+                            onLooked(file.id, stored)
+                        }
+                    }
+                    if (needSearch) {
+                        val stored = searchLook?.let(TextSearchLogic::encode) ?: TextSearchLogic.unreadable().takeIf { markable }
+                        if (stored != null) dao.putClipIfPresent(file.id, stored)
+                    }
+                    onProgress(index + 1, pending.size)
                 }
-                val stored = when {
-                    vector != null -> SimilarLogic.encode(vector)
-                    outOfMemory -> null
-                    !stillOpen() -> return@withContext
-                    // Only a file whose sealed blob is really there is unreadable; one still
-                    // being imported is tried again next time.
-                    vault.files.blobFile(file.id).exists() -> SimilarLogic.unreadable()
-                    else -> null
-                }
-                if (stored != null) {
-                    dao.putIfPresent(file.id, stored)
-                    onLooked(file.id, stored)
-                }
-                onProgress(index + 1, pending.size)
             }
         }
     }
@@ -105,14 +119,31 @@ object SimilarScanner {
      * Reads one file now and stores what the model saw, for the file a search is about. Returns
      * what was stored, or null if nothing could be (the vault locked, or it was too big).
      */
+    /** True when [e] (or something it wraps) is the disk being full, not the file being bad. */
+    private fun outOfSpace(e: Throwable): Boolean {
+        var t: Throwable? = e
+        while (t != null) {
+            if (t is android.system.ErrnoException && t.errno == android.system.OsConstants.ENOSPC) return true
+            if (t is java.io.IOException && t.message?.contains("ENOSPC") == true) return true
+            if (t is java.io.IOException && t.message?.contains("No space left", ignoreCase = true) == true) return true
+            t = t.cause
+        }
+        return false
+    }
+
     suspend fun lookOne(context: Context, vault: OpenVault, file: VaultFile, stillOpen: () -> Boolean): ByteArray? =
         withContext(Dispatchers.Default) {
             val vector = try {
-                Embedder(context).use { look(vault, it, file) }
+                Embedder(context).use { model ->
+                    var seen: FloatArray? = null
+                    look(vault, file) { pictures -> seen = SimilarLogic.average(pictures.map(model::embed)) }
+                    seen
+                }
             } catch (e: OutOfMemoryError) {
                 return@withContext null
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (outOfSpace(e)) return@withContext null
                 null
             }
             val stored = when {
@@ -210,11 +241,19 @@ object SimilarScanner {
 
     private fun OpenVault.embeddings() = database.embeddings()
 
-    private suspend fun look(vault: OpenVault, model: Embedder, file: VaultFile): FloatArray? = when (file.kind) {
-        FileKind.VIDEO -> videoFrames(vault, file).takeIf { it.isNotEmpty() }?.let { frames ->
-            SimilarLogic.average(frames.map { frame -> model.embed(frame).also { frame.recycle() } })
-        } ?: vault.thumbnails.thumbnail(file)?.let(model::embed)
-        else -> vault.thumbnails.thumbnail(file)?.let(model::embed)
+    /**
+     * Hands [use] the pictures that stand for [file]: a few frames of a video, or the thumbnail
+     * of anything else (or of a video whose frames can't be read). Nothing happens when there is
+     * no picture to be had. Frames are recycled afterwards.
+     */
+    private suspend fun look(vault: OpenVault, file: VaultFile, use: (List<Bitmap>) -> Unit) {
+        val frames = if (file.kind == FileKind.VIDEO) videoFrames(vault, file) else emptyList()
+        try {
+            if (frames.isNotEmpty()) use(frames)
+            else vault.thumbnails.thumbnail(file)?.let { use(listOf(it)) }
+        } finally {
+            frames.forEach(Bitmap::recycle)
+        }
     }
 
     /** A few frames spread through the clip, decoded straight from the sealed file. */

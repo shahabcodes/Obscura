@@ -152,6 +152,61 @@ class AutoLockTest {
         }
     }
 
+    /**
+     * Screen off while work holds the vault open: the lock screen goes up at once, even though the
+     * work keeps its keys. Unlocking again shows the vault and settles the lock, so the work
+     * ending later doesn't lock the vault in the user's face.
+     */
+    @Test
+    fun screenOffWhileHeldCoversTheVaultUntilUnlocked() {
+        val autoLock = entry.autoLock()
+        autoLock.delayMs = 60_000
+        val session = entry.session()
+        foregroundThenUnlock().use {
+            autoLock.hold()
+            try {
+                TestScreen.sleep()
+                Thread.sleep(1_000)
+                assertTrue("the work keeps its keys", session.state.value is VaultState.Unlocked)
+                assertTrue("but the lock screen is up", session.covered.value)
+                wake()
+                instrumentation.runOnMainSync { autoLock.onStart(FakeOwner) }
+                assertTrue("still covered on the way back", session.covered.value)
+                val result = runBlocking { session.unlockWithPassphrase("lantern orbit velvet canyon mosaic".toCharArray()) }
+                assertTrue("unlocking works: $result", result is com.shahaabapps.obscura.vault.UnlockResult.Success)
+                assertTrue("the vault shows again", !session.covered.value)
+                assertTrue("the same vault, still open", session.state.value is VaultState.Unlocked)
+                instrumentation.waitForIdleSync()
+                assertTrue("the lock is settled", !autoLock.isLockDeferred)
+            } finally {
+                autoLock.release()
+            }
+            Thread.sleep(1_000)
+            assertTrue("the work ending doesn't lock a vault the user just unlocked", session.state.value is VaultState.Unlocked)
+        }
+    }
+
+    /** Covered, and the work ends before the user is back: the vault really locks. */
+    @Test
+    fun aCoveredVaultLocksWhenTheWorkEnds() {
+        val autoLock = entry.autoLock()
+        autoLock.delayMs = 500
+        val session = entry.session()
+        foregroundThenUnlock().use {
+            autoLock.hold()
+            try {
+                instrumentation.runOnMainSync { autoLock.onStop(FakeOwner) }
+                Thread.sleep(1_200)
+                assertTrue("covered once the delay ran out", session.covered.value)
+                assertTrue("the work keeps its keys", session.state.value is VaultState.Unlocked)
+            } finally {
+                autoLock.release()
+            }
+            assertTrue("locks as soon as the work ends", waitForLock(3_000))
+            assertTrue("nothing left covered", !session.covered.value)
+        }
+    }
+
     /** Stands in for the process lifecycle owner, so leaving and returning can be driven exactly. */
     private object FakeOwner : androidx.lifecycle.LifecycleOwner {
         override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)

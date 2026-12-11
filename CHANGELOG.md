@@ -8,6 +8,30 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-11
+
+### Added
+- **Search photos and videos by what's in them.** Type something like "cat", "beach" or "receipt" in Search and Obscura finds the photos and videos that show it, even when their names say nothing. Results show under *In your photos*, best match first, above the name matches. Opening one and swiping moves through those results. A second on-device model (TinyCLIP, MIT licence) does this through ONNX Runtime; the typed words and the pictures never leave the phone, and nothing is downloaded.
+- The first search reads every photo and video once, in the same background pass as Find similar, with the same "vault stays open until done" notification and Stop button. Results fill in as it goes, and later searches are instant. Files Find similar has already read are only read by the new model.
+
+### Changed
+- The scan notification now reads "Reading photos for search", since it serves both Find similar and Search.
+- The APK grows from about 33 MB to about 105 MB, because it carries the search model and ONNX Runtime. Native libraries are now compressed in the APK and unpacked at install, which keeps the download smaller.
+
+### Security
+- ONNX Runtime comes with a Microsoft telemetry starter that runs at every launch. Obscura removes it from the app and turns the runtime's telemetry off in code as well. It could never have sent anything, since Obscura has no network permission, but it no longer runs at all. The release build now fails if a telemetry starter like this one comes back.
+- Search words aren't kept once a search has run, and locking the vault unloads the text model.
+- **The lock screen now comes up on time while background work runs.** Before, when an import, backup, export or photo scan was holding the vault open, turning the screen off or staying away past the auto-lock delay left the vault on screen until the work finished. Now the lock screen comes up straight away while the work carries on behind it. Unlocking takes you back to where you were, and the work finishing later doesn't lock you out again. If the work finishes first, the vault locks fully as before.
+
+### Fixed
+- A full disk during a scan no longer marks good photos as unreadable for good. They are skipped and read again next time.
+
+### Tests
+- The on-device text model gives the same answer as the reference model, and the tokenizer gives exactly CLIP's token ids.
+- Typed words find the right sample photo (a cat, coffee, an astronaut, a rocket, coins) and something none of them show finds nothing; shredding a photo takes its search entry with it; the scan reads only what's missing.
+- Screen off or time away while work holds the vault open puts the lock screen up at once. Unlocking comes back to the same photo, and the work ending afterwards doesn't lock again. If the work ends first, the vault locks.
+- Through the real UI: typing finds the cat among photos with meaningless names and opens it, a second search is instant, and name search still works beside it.
+
 ## [0.19.0] - 2026-12-10
 
 ### Changed
