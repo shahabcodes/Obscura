@@ -8,6 +8,14 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-11
+
+### Fixed
+- **Searching crashed Obscura (0.20.0).** The release build's code shrinker renamed parts of ONNX Runtime that its native code looks up by name, so the app crashed as soon as search loaded its model or the background scan started. Debug builds aren't shrunk, which is why the tests passed. Those parts are now kept, and the release build fails if they are ever renamed again. A scan that crashed simply carries on from the start after updating; nothing in the vault was affected.
+
+### Tests
+- Checked on the real release build: creating a vault, importing photos and typing "a cat" reads the photos and finds the cat without crashing.
+
 ## [0.20.0] - 2026-12-11
 
 ### Added

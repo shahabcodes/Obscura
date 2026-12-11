@@ -122,6 +122,22 @@ androidComponents {
             }
         }
         tasks.matching { it.name == "assemble$variantName" }.configureEach { dependsOn(verify) }
+        // ONNX Runtime's native code finds these Java classes by name; a shrunk build that renames
+        // them crashes the moment search loads its model (0.20.0 did). Fail the build instead.
+        tasks.matching { it.name == "minify${variantName}WithR8" }.configureEach {
+            doLast {
+                val mapping = outputs.files.asFileTree.matching { include("**/mapping.txt") }.files.firstOrNull()
+                    ?: return@doLast
+                val text = mapping.readText()
+                val needed = listOf(
+                    "OrtException", "OnnxTensor", "OnnxValue", "TensorInfo", "NodeInfo", "ValueInfo",
+                    "MapInfo", "SequenceInfo", "OnnxMap", "OnnxSequence", "OnnxSparseTensor", "OnnxModelMetadata",
+                )
+                val renamed = needed.filterNot { text.contains("ai.onnxruntime.$it -> ai.onnxruntime.$it:") }
+                check(renamed.isEmpty()) { "R8 renamed or removed ONNX Runtime classes its native code needs: $renamed" }
+                println("minify${variantName}WithR8: ONNX Runtime classes kept")
+            }
+        }
     }
 }
 
