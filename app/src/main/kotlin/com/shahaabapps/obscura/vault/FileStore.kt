@@ -88,10 +88,20 @@ class FileStore(
         cipher.decryptingStream(file.wrappedKey, file.id, blobFile(file.id).inputStream().buffered())
 
     suspend fun delete(file: VaultFile) {
+        deleteRecords(file)
+        deleteBlob(file.id)
+    }
+
+    /** Removes [file] from the index only; its sealed contents stay until [deleteBlob]. */
+    suspend fun deleteRecords(file: VaultFile) {
         dao.delete(file.id)
         dao.deleteEmbedding(file.id)
         dao.deleteClipEmbedding(file.id)
-        blobFile(file.id).delete()
+    }
+
+    /** Deletes the sealed contents of a file already gone from the index. */
+    fun deleteBlob(id: String) {
+        blobFile(id).delete()
     }
 
     fun blobFile(id: String): File = File(File(store.blobDir, id.take(2)), id)

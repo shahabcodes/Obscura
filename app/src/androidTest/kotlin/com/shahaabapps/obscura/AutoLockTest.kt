@@ -208,9 +208,9 @@ class AutoLockTest {
     }
 
     /**
-     * Save copy, with the auto-lock delay running out while the save picker is up (0.20.1 lost
-     * the copy). The lock screen comes up on the way back, but the copy is still written behind
-     * it, and the vault locks once it's done.
+     * Save copy, with longer than the auto-lock delay spent in the save picker (0.20.1 lost the
+     * copy). Time in Obscura's own picker isn't time away: the copy is saved and the vault stays
+     * open, then locks on the usual delay once the user really leaves.
      */
     @Test
     fun aSlowSavePickerStillSavesTheCopy() {
@@ -226,7 +226,7 @@ class AutoLockTest {
             lateinit var gallery: com.shahaabapps.obscura.ui.gallery.GalleryViewModel
             instrumentation.runOnMainSync {
                 gallery = com.shahaabapps.obscura.ui.gallery.GalleryViewModel(
-                    session, entry.gallerySettings(), entry.exportManager(), entry.shareGrants(), autoLock,
+                    session, entry.gallerySettings(), entry.exportManager(), entry.shareGrants(), autoLock, entry.shredder(),
                 )
                 gallery.beginPicking() // Save copy opens the save picker
                 autoLock.onStop(FakeOwner)
@@ -242,11 +242,111 @@ class AutoLockTest {
                 val progress = entry.exportManager().progress.value
                 assertTrue("the copy was saved: $progress", progress.exported == 1)
                 assertTrue("the copy is whole", out.readBytes().contentEquals(bytes))
-                assertTrue("then the lock that fell due happens", waitForLock(3_000))
+                Thread.sleep(500)
+                assertTrue("still open", session.state.value is VaultState.Unlocked)
+                assertTrue("and not covered", !session.covered.value)
+                instrumentation.runOnMainSync { autoLock.onStop(FakeOwner) }
+                assertTrue("leaving for real locks: no hold left behind", waitForLock(3_000))
             } finally {
                 out.delete()
                 entry.exportManager().reset()
             }
+        }
+    }
+
+    /**
+     * The screen going off while one of Obscura's pickers is open locks fully: only the picker
+     * was holding the vault, so nothing is cut short, and the keys go at once.
+     */
+    @Test
+    fun screenOffDuringAPickerLocksFully() {
+        val autoLock = entry.autoLock()
+        autoLock.delayMs = 60_000
+        foregroundThenUnlock().use {
+            autoLock.holdForPicker()
+            try {
+                instrumentation.runOnMainSync { autoLock.onStop(FakeOwner) }
+                TestScreen.sleep()
+                assertTrue("locked, keys gone, with the picker still open", waitForLock(3_000))
+                wake()
+                instrumentation.runOnMainSync { autoLock.onStart(FakeOwner) }
+                assertTrue("still locked on the way back", entry.session().state.value is VaultState.Locked)
+            } finally {
+                autoLock.releasePicker()
+            }
+        }
+    }
+
+    /** With real work running too (an import), the screen going off covers until the work ends. */
+    @Test
+    fun screenOffDuringAPickerWithWorkRunningCovers() {
+        val autoLock = entry.autoLock()
+        autoLock.delayMs = 60_000
+        val session = entry.session()
+        foregroundThenUnlock().use {
+            autoLock.hold() // an import already running
+            autoLock.holdForPicker()
+            try {
+                instrumentation.runOnMainSync { autoLock.onStop(FakeOwner) }
+                TestScreen.sleep()
+                Thread.sleep(1_000)
+                assertTrue("the work keeps its keys", session.state.value is VaultState.Unlocked)
+                assertTrue("covered", session.covered.value)
+                wake()
+            } finally {
+                autoLock.releasePicker()
+                autoLock.release()
+            }
+            assertTrue("locks once the work ends", waitForLock(3_000))
+        }
+    }
+
+    /** Within the picker's grace, a short auto-lock delay running out doesn't lock or cover. */
+    @Test
+    fun theUsualDelayDoesntRunOutBehindAPicker() {
+        val autoLock = entry.autoLock()
+        autoLock.delayMs = 500
+        val session = entry.session()
+        foregroundThenUnlock().use {
+            autoLock.holdForPicker()
+            try {
+                instrumentation.runOnMainSync { autoLock.onStop(FakeOwner) }
+                Thread.sleep(1_500)
+                assertTrue("not locked or covered within the grace", session.state.value is VaultState.Unlocked && !session.covered.value)
+                instrumentation.runOnMainSync { autoLock.onStart(FakeOwner) }
+                Thread.sleep(300)
+                assertTrue("nor on the way back", session.state.value is VaultState.Unlocked && !session.covered.value)
+            } finally {
+                autoLock.releasePicker()
+            }
+            Thread.sleep(500)
+            assertTrue("releasing the picker locks nothing on its own", session.state.value is VaultState.Unlocked)
+        }
+    }
+
+    /**
+     * A picker hold that is never let go (a rotation dropped what was waiting on it) stops
+     * counting as a picker once Obscura is back on screen: the next trip away gets the usual
+     * delay, not the picker's five minutes, and covers.
+     */
+    @Test
+    fun aStuckPickerHoldDoesntLengthenLaterTripsAway() {
+        val autoLock = entry.autoLock()
+        autoLock.delayMs = 500
+        val session = entry.session()
+        foregroundThenUnlock().use {
+            autoLock.holdForPicker() // never released while the test runs
+            try {
+                instrumentation.runOnMainSync { autoLock.onStop(FakeOwner) }
+                Thread.sleep(300)
+                instrumentation.runOnMainSync { autoLock.onStart(FakeOwner) } // the picker answered
+                instrumentation.runOnMainSync { autoLock.onStop(FakeOwner) } // later, the user leaves
+                Thread.sleep(1_200)
+                assertTrue("the usual delay applies again: covered", session.covered.value)
+            } finally {
+                autoLock.releasePicker()
+            }
+            assertTrue("and locks once let go", waitForLock(3_000))
         }
     }
 

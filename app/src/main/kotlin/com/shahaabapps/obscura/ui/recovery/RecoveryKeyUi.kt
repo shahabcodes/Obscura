@@ -119,7 +119,7 @@ class RecoveryPdfViewModel @Inject constructor(
         }
         if (!holding) {
             holding = true
-            autoLock.hold()
+            autoLock.holdForPicker()
         }
         return true
     }
@@ -151,7 +151,7 @@ class RecoveryPdfViewModel @Inject constructor(
     private fun release() {
         if (holding) {
             holding = false
-            autoLock.release()
+            autoLock.releasePicker()
         }
     }
 

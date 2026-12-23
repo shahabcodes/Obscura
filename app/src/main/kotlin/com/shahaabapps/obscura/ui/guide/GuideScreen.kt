@@ -77,7 +77,7 @@ private val Tour = listOf(
             Step(null, "Filters", "All, Photos, Videos, GIFs, Screens, Favourites — across the top of the gallery."),
             Step(null, "Video length", "On the Videos filter, set a length and keep the clips under or over it."),
             Step(Icons.Outlined.Search, "Search", "By name, from the home screen."),
-            Step(Icons.Outlined.ContentCopy, "Duplicates", "Finds files sealed twice, and look-alike photos, so you can free the space."),
+            Step(Icons.Outlined.ContentCopy, "Duplicates", "Finds files sealed twice, look-alike photos and the same video saved twice, so you can free the space."),
         ),
     ),
     Part(

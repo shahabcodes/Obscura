@@ -21,12 +21,45 @@ data class DuplicateGroup(val kind: DuplicateKind, val files: List<VaultFile>, v
  * - exact copies share a SHA-256 of their contents (any file type);
  * - look-alikes are photos whose visual fingerprints differ in at most [LOOK_ALIKE_BITS] bits
  *   (re-saved, resized or lightly edited copies);
- * - bursts are photos taken within [BURST_WINDOW_MS] of each other that are still fairly similar.
+ * - bursts are photos taken within [BURST_WINDOW_MS] of each other that are still fairly similar;
+ * - look-alike videos are the same clip saved twice (re-encoded, resized, sent through a chat app):
+ *   the frame halfway through looks the same, the clips last the same time, and (checked by the
+ *   caller) frames a quarter, half and three quarters in look the same, in edges and colour. Videos are never
+ *   grouped with photos, and have no bursts.
  */
 object DuplicateLogic {
     const val LOOK_ALIKE_BITS = 6
     const val BURST_BITS = 16
     const val BURST_WINDOW_MS = 5_000L
+
+    /** Re-encoding blurs a frame more than re-saving a photo, so a little more room. */
+    const val VIDEO_LOOK_ALIKE_BITS = 8
+
+    /** Same clip: lengths within a second, or 2% of a long one (encoders round differently). */
+    const val VIDEO_DURATION_SLACK_MS = 1_000L
+
+    /** Two lengths close enough to be the same clip. Unknown lengths never match. */
+    fun sameLength(a: Long?, b: Long?): Boolean {
+        if (a == null || b == null || a <= 0 || b <= 0) return false
+        return abs(a - b) <= maxOf(VIDEO_DURATION_SLACK_MS, maxOf(a, b) / 50)
+    }
+
+    /** Average colour difference (0-255) two frames of the same clip stay within, re-encoded. */
+    const val VIDEO_COLOUR_SLACK = 24
+
+    /** Two video frames show the same picture: the same edges and, roughly, the same colours. */
+    fun sameFrame(edgesA: Long, edgesB: Long, coloursA: IntArray, coloursB: IntArray): Boolean {
+        if (distance(edgesA, edgesB) > VIDEO_LOOK_ALIKE_BITS) return false
+        if (coloursA.size != coloursB.size || coloursA.isEmpty()) return false
+        val diff = coloursA.indices.sumOf { abs(coloursA[it] - coloursB[it]) } / coloursA.size
+        return diff <= VIDEO_COLOUR_SLACK
+    }
+
+    /**
+     * A fingerprint with almost no edges in it (a black, white or single-colour frame) says
+     * nothing about what the video is, so it can't be used to call two videos the same.
+     */
+    fun telling(hash: Long): Boolean = java.lang.Long.bitCount(hash) in 4..60
 
     /**
      * Difference hash of a 9×8 greyscale image (row-major, 72 values): each bit says whether a
@@ -47,7 +80,11 @@ object DuplicateLogic {
 
     fun distance(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
 
-    fun find(files: List<VaultFile>): List<DuplicateGroup> {
+    /**
+     * [sameVideo] gets the last word on two videos whose middle frames and lengths match: one
+     * frame is a hint, not proof, so the scanner compares more of each clip there.
+     */
+    fun find(files: List<VaultFile>, sameVideo: (VaultFile, VaultFile) -> Boolean = { _, _ -> true }): List<DuplicateGroup> {
         val groups = mutableListOf<DuplicateGroup>()
 
         // Exact copies: identical contents. Keep the one sealed first (the original import).
@@ -88,10 +125,35 @@ object DuplicateLogic {
             val kind = if (members.any { lookAlikeEdge[it] }) DuplicateKind.LOOK_ALIKE else DuplicateKind.BURST
             groups += DuplicateGroup(kind, list.sortedBy { it.takenAt }, bestPhoto(list))
         }
+
+        // Videos: the same clip saved more than once.
+        val videos = files.filter {
+            it.kind == FileKind.VIDEO && it.phash != null && telling(it.phash) && it.id !in exactExtras
+        }
+        val videoParent = IntArray(videos.size) { it }
+        fun videoRoot(i: Int): Int {
+            var r = i
+            while (videoParent[r] != r) r = videoParent[r]
+            return r
+        }
+        for (i in videos.indices) {
+            for (j in i + 1 until videos.size) {
+                if (!sameLength(videos[i].durationMs, videos[j].durationMs)) continue
+                if (distance(videos[i].phash!!, videos[j].phash!!) > VIDEO_LOOK_ALIKE_BITS) continue
+                if (!sameVideo(videos[i], videos[j])) continue
+                val ri = videoRoot(i)
+                val rj = videoRoot(j)
+                if (ri != rj) videoParent[ri] = rj
+            }
+        }
+        videos.indices.groupBy(::videoRoot).values.filter { it.size > 1 }.forEach { members ->
+            val list = members.map { videos[it] }
+            groups += DuplicateGroup(DuplicateKind.LOOK_ALIKE, list.sortedBy { it.takenAt }, bestPhoto(list))
+        }
         return groups.sortedByDescending { it.reclaimableBytes }
     }
 
-    /** Highest resolution wins, then the larger (less compressed) file, then the earliest. */
+    /** Highest resolution wins, then the larger (less compressed) file, then the earliest. Videos too. */
     fun bestPhoto(list: List<VaultFile>): VaultFile = list.maxWith(
         compareBy<VaultFile> { (it.width ?: 0).toLong() * (it.height ?: 0) }
             .thenBy { it.sizeBytes }

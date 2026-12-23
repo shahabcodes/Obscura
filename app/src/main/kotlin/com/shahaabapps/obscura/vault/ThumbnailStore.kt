@@ -140,6 +140,23 @@ class ThumbnailStore(
         frame?.let { scaleToFit(it, maxSide) }
     }
 
+    /**
+     * The frame [fraction] of the way through a video, decoded straight from the sealed file and
+     * never stored. The exact frame, not the nearest keyframe, so two encodings of the same clip
+     * give the same picture. Null when the video can't be read.
+     */
+    fun videoFrameAt(file: VaultFile, fraction: Double, maxSide: Int): Bitmap? = try {
+        withRetriever(file) { retriever ->
+            val durationMs = file.durationMs
+                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?: 0L
+            val us = (durationMs * fraction).toLong() * 1000
+            retriever.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, maxSide, maxSide)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     private fun embeddedArt(file: VaultFile): Bitmap? = withRetriever(file) { retriever ->
         retriever.embeddedPicture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.let { scaleToFit(it, THUMB_SIDE) }
     }

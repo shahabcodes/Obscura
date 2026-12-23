@@ -85,6 +85,7 @@ class GalleryViewModel @Inject constructor(
     private val exportManager: ExportManager,
     private val shareGrants: ShareGrants,
     private val autoLock: AutoLock,
+    private val shredder: com.shahaabapps.obscura.vault.Shredder,
 ) : ViewModel() {
 
     val settings: StateFlow<GallerySettings> = settingsStore.settings
@@ -193,11 +194,7 @@ class GalleryViewModel @Inject constructor(
     fun shredSelected() {
         val files = selectedFiles()
         endSelecting()
-        viewModelScope.launch {
-            val vault = session.openVault ?: return@launch
-            // One transaction for the index, so shredding thousands of files stays quick.
-            vault.database.withTransaction { files.forEach { vault.shred(it) } }
-        }
+        viewModelScope.launch { runCatching { shredder.shred(files) } }
     }
 
     // ---- Export and share ----
@@ -210,14 +207,14 @@ class GalleryViewModel @Inject constructor(
     fun beginPicking() {
         if (!picking) {
             picking = true
-            autoLock.hold()
+            autoLock.holdForPicker()
         }
     }
 
     private fun endPicking() {
         if (picking) {
             picking = false
-            autoLock.release()
+            autoLock.releasePicker()
         }
     }
 
@@ -257,7 +254,7 @@ class GalleryViewModel @Inject constructor(
 
     fun shred(file: VaultFile, onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            session.openVault?.shred(file)
+            runCatching { shredder.shred(listOf(file)) }
             onDone()
         }
     }

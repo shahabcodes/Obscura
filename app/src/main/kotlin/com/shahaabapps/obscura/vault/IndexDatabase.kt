@@ -38,7 +38,7 @@ data class VaultFile(
     val durationMs: Long? = null,
     val favorite: Boolean = false,
     val albumId: String? = null,
-    /** 64-bit visual fingerprint (dHash) of photos, for finding look-alikes. Computed on demand. */
+    /** 64-bit visual fingerprint (dHash) of a photo, or of a video's middle frame, for finding look-alikes. Computed on demand. */
     val phash: Long? = null,
 ) {
     override fun equals(other: Any?) = other is VaultFile && other.id == id && other.sha256 == sha256 && other.name == name &&

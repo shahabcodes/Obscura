@@ -96,14 +96,14 @@ class BackupViewModel @Inject constructor(
     fun beginPicking() {
         if (!picking) {
             picking = true
-            autoLock.hold()
+            autoLock.holdForPicker()
         }
     }
 
     private fun endPicking() {
         if (picking) {
             picking = false
-            autoLock.release()
+            autoLock.releasePicker()
         }
     }
 
@@ -134,29 +134,24 @@ class BackupViewModel @Inject constructor(
     }
 }
 
-/** Asks for notification permission once, so progress can show; the work runs either way. */
 /**
- * Asks for permission to show notifications, then runs the action either way.
+ * Runs the action, then asks for permission to show notifications if it isn't granted yet.
  *
  * Work that carries on in the background is held up by a notification; without one the user has
- * no sign it is running and no way to stop it.
+ * no sign it is running and no way to stop it. The work starts first and never waits for the
+ * answer: anything left waiting on screen (a rotation, the lock screen) could be lost, and the
+ * folder just picked with it. Once allowed, the next progress update shows.
  */
 @Composable
 fun rememberNotificationGate(): ((() -> Unit) -> Unit) {
     val context = LocalContext.current
-    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        pending?.invoke()
-        pending = null
-    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     return { action ->
+        action()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            pending = action
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            action()
         }
     }
 }

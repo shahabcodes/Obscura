@@ -8,6 +8,22 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-23
+
+### Fixed
+- **Pickers no longer bring up the lock screen in the middle of what you were doing (0.20.0).** Choosing files to import, a folder to save or back up to, or where to save the recovery-key PDF opens Android's own picker. Since 0.20.0, spending longer there than the auto-lock delay (or any time at all with Instantly) put the lock screen up on the way back and closed the screen you came from. That could drop a first import, or lose a new recovery key before it was saved. Time in a picker Obscura opened now counts as using Obscura, for up to 5 minutes. If the screen turns off while a picker is open, or 5 minutes pass, the vault now locks fully (keys wiped), and whatever is picked afterwards is dropped.
+- **Shredding while the vault locked crashed Obscura.** Locking during a Duplicates shred (screen off, auto-lock, panic lock) crashed the app and could leave an unseen encrypted copy taking up space. Shredding now keeps the vault open until it's done and carries on behind the lock screen, even after you unlock, so the screen going off never leaves it half finished. A panic lock stops it cleanly where it got to; what's left is simply still in the vault. Locking waits the few milliseconds it takes to finish a batch of files under way, so a shred never leaves a file in the gallery with nothing behind it, nor unseen encrypted leftovers, nor an index the next shred can't write to. The same applies to shredding from the gallery, the viewers, audio and documents.
+- **An import or backup could be lost to the notification question.** The first time you import, back up or export everything, Android asks whether Obscura may show notifications. The work used to wait for your answer, so turning the phone at that moment lost what you'd picked. Now the work starts first and the question comes alongside; the progress notification appears once you allow it.
+- **Duplicates now finds the same video saved twice.** It used to find only videos that were byte-for-byte identical, and Skip duplicates already keeps those out at import. A video re-saved, re-compressed or sent through a chat app is a different file, so it was never found. Now videos are compared by what they show: frames halfway, a quarter and three quarters through must match in shape and colour, and the clips must be the same length (within a second, or 2% of a long one). They show under *Look-alikes*, with the sharpest copy suggested to keep. Blank or black frames never count as a match, and a video is never grouped with a photo.
+- The first Duplicates scan after updating reads the middle frame of each video once, then remembers it.
+
+### Tests
+- Locking at 20 different moments during a shred never leaves a file without contents or contents without a file, and the next write after unlocking works.
+- Closing the screen that started a shred of 300 files doesn't stop it: every file and its sealed copy go.
+- Locking part way through shredding 150 duplicates doesn't crash, and every remaining file in the index still has its contents. The screen going off with only a picker open locks fully; with an import also running, it covers until the import ends. A picker hold left behind stops counting as a picker once Obscura is back on screen.
+- Longer than the auto-lock delay in a picker keeps the vault open and saves what was picked; leaving afterwards locks on the usual delay, so no hold is left behind. The screen going off with a picker open still puts the lock screen up. A slow recovery-key PDF save is whole and encrypted, and a cancelled one leaves nothing holding the vault open.
+- Really encoded videos: the same clip at full quality and as a small, heavily compressed copy is found, with the sharper one kept. A different clip of the same length, and the same scene at a different length, are not. An exact copy of a video is still found.
+
 ## [0.20.2] - 2026-12-23
 
 ### Fixed

@@ -36,6 +36,12 @@ class AutoLock @Inject constructor(
     private val prefs = context.getSharedPreferences("obscura.settings", Context.MODE_PRIVATE)
     private var holds = 0
     private var briefHolds = 0
+
+    /** Holds for a system picker or permission question Obscura itself put on screen. */
+    private var pickerHolds = 0
+
+    /** The app left the screen for one of Obscura's own pickers, not for somewhere else. */
+    private var awayInPicker = false
     private var lockPending = false
 
     /** The lock owed is one brief holds don't delay (screen off, or back after the delay). */
@@ -90,6 +96,24 @@ class AutoLock @Inject constructor(
         lockIfFree()
     }
 
+    /**
+     * Keeps the vault unlocked while a system picker Obscura opened is on screen, until
+     * [releasePicker]. Choosing files or a folder is still using Obscura, so the usual delay
+     * doesn't run out behind the picker: only [PICKER_GRACE_MS] does, in case it was left open.
+     * The screen going off still locks. Work started from the picker's answer takes its own
+     * [hold] before this one is released.
+     */
+    fun holdForPicker() = onMain {
+        holds++
+        pickerHolds++
+    }
+
+    fun releasePicker() = onMain {
+        pickerHolds = (pickerHolds - 1).coerceAtLeast(0)
+        holds = (holds - 1).coerceAtLeast(0)
+        lockIfFree()
+    }
+
     /** Keeps the vault unlocked in the background until [releaseBriefly], but not with the screen off. */
     fun holdBriefly() = onMain { briefHolds++ }
 
@@ -113,26 +137,43 @@ class AutoLock @Inject constructor(
         // the screen went off even if the broadcast never reached a frozen process.
         val slept = away - awake > SLEEP_SLACK_MS
         awaySince = 0L
+        // Away in one of Obscura's own pickers: only the picker's longer limit counts.
+        val limit = if (awayInPicker) maxOf(delayMs, PICKER_GRACE_MS) else delayMs
+        awayInPicker = false
         // Coming back must not cancel a lock that was already due. While another app is on top
         // (a system picker, say) Android can freeze this process, so neither the timer above nor
         // the screen-off broadcast is guaranteed to have run: check the clock on the way back.
         // A lock that is only waiting for work to finish (lockPending) is left alone.
         // A share's brief hold only covers the time away: back on screen, a lock that is due
         // happens now, not when the hold runs out while the user is in the middle of something.
-        if (screenWentOff || slept || away >= delayMs || (lockPending && holds == 0)) {
+        if (screenWentOff || slept || away >= limit || (lockPending && holds == 0)) {
             screenWentOff = false
             requestLock(screen = true)
         }
+        // Back on screen, so any picker is gone: the holds taken for pickers become ordinary
+        // ones (the work started from the picker's answer still needs the vault) and no longer
+        // earn the picker's longer limit or give way to a full lock. A picker hold that is never
+        // released, say because a rotation dropped the screen waiting on it, can't lengthen
+        // later trips away.
+        pickerHolds = 0
     }
 
     override fun onStop(owner: LifecycleOwner) {
         awaySince = SystemClock.elapsedRealtime()
         awaySinceAwake = SystemClock.uptimeMillis()
         handler.removeCallbacks(lockNow)
-        handler.postDelayed(lockNow, delayMs)
+        awayInPicker = pickerHolds > 0
+        handler.postDelayed(lockNow, if (awayInPicker) maxOf(delayMs, PICKER_GRACE_MS) else delayMs)
     }
 
     private fun requestLock(screen: Boolean = false) {
+        // Only a picker is holding the vault: nothing is running that a lock would cut short,
+        // so lock fully (keys gone) rather than only cover. Whatever is picked afterwards finds
+        // the vault locked and is dropped, which is right: the user went away.
+        if (holds > 0 && holds == pickerHolds && (briefHolds == 0 || screen)) {
+            lockAndClear()
+            return
+        }
         if (holds > 0 || (briefHolds > 0 && !screen)) {
             lockPending = true
             pendingFromScreen = pendingFromScreen || screen
@@ -146,6 +187,7 @@ class AutoLock @Inject constructor(
 
     private fun lockAndClear() {
         lockPending = false
+        awayInPicker = false
         pendingFromScreen = false
         screenWentOff = false
         // That stint away is settled: a vault opened later must not inherit it and lock on arrival.
@@ -160,6 +202,9 @@ class AutoLock @Inject constructor(
 
     companion object {
         const val DEFAULT_DELAY_MS = 30_000L
+
+        /** How long one of Obscura's own pickers may stay open before the vault locks anyway. */
+        const val PICKER_GRACE_MS = 5 * 60_000L
 
         /** Below this, the gap between the two clocks is noise rather than real sleep. */
         private const val SLEEP_SLACK_MS = 1_000L

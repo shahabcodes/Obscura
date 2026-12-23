@@ -21,8 +21,9 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import kotlin.coroutines.coroutineContext
 
-/** Fingerprints photos (from their encrypted thumbnails) and finds duplicate groups. */
+/** Fingerprints photos (from their encrypted thumbnails) and videos (from their middle frame) and finds duplicate groups. */
 object DuplicateScanner {
+    private const val VIDEO_FRAME_SIDE = 64
 
     /** dHash of a bitmap: shrink to 9×8, convert to luminance, compare neighbours. */
     fun fingerprint(bitmap: Bitmap): Long {
@@ -40,13 +41,50 @@ object DuplicateScanner {
     /** Fills in missing fingerprints, then groups every file in the vault. */
     suspend fun scan(vault: OpenVault, onProgress: (done: Int, total: Int) -> Unit): List<DuplicateGroup> = withContext(Dispatchers.IO) {
         val dao = vault.database.files()
-        val pending = dao.all().filter { it.kind == FileKind.PHOTO && it.phash == null }
+        val pending = dao.all().filter { (it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO) && it.phash == null }
         pending.forEachIndexed { index, file ->
             coroutineContext.ensureActive()
-            vault.thumbnails.thumbnail(file)?.let { dao.setPhash(file.id, fingerprint(it)) }
+            val picture = if (file.kind == FileKind.VIDEO) {
+                // The middle of the clip: past any black opening or title card, and the same
+                // moment in every copy of it however it was re-encoded.
+                vault.thumbnails.videoFrameAt(file, 0.5, VIDEO_FRAME_SIDE)
+            } else {
+                vault.thumbnails.thumbnail(file)
+            }
+            picture?.let {
+                dao.setPhash(file.id, fingerprint(it))
+                if (file.kind == FileKind.VIDEO) it.recycle()
+            }
             onProgress(index + 1, pending.size)
         }
-        DuplicateLogic.find(dao.all())
+        // Candidate videos are confirmed on frames a quarter, half and three quarters in, by their
+        // edges and their colours (the fingerprint sees only light and dark, so two plain scenes
+        // in different colours can share one). Only pairs that already match on the middle frame
+        // and length get this far, so it's a handful.
+        val checkpoints = HashMap<String, List<Checkpoint>?>()
+        fun checkpointsOf(file: VaultFile): List<Checkpoint>? = checkpoints.getOrPut(file.id) {
+            listOf(0.25, 0.5, 0.75).map { at ->
+                vault.thumbnails.videoFrameAt(file, at, VIDEO_FRAME_SIDE)?.let { frame ->
+                    Checkpoint(fingerprint(frame), colours(frame)).also { frame.recycle() }
+                } ?: return@getOrPut null
+            }
+        }
+        DuplicateLogic.find(dao.all()) { a, b ->
+            val ca = checkpointsOf(a)
+            val cb = checkpointsOf(b)
+            ca != null && cb != null && ca.indices.all { DuplicateLogic.sameFrame(ca[it].edges, cb[it].edges, ca[it].colours, cb[it].colours) }
+        }
+    }
+
+    private class Checkpoint(val edges: Long, val colours: IntArray)
+
+    /** The frame shrunk to 4×4, as 48 colour values: what's where, in what colour. */
+    fun colours(bitmap: Bitmap): IntArray {
+        val small = Bitmap.createScaledBitmap(bitmap, 4, 4, true)
+        val pixels = IntArray(16)
+        small.getPixels(pixels, 0, 4, 0, 0, 4, 4)
+        if (small !== bitmap) small.recycle()
+        return IntArray(48) { i -> val p = pixels[i / 3]; when (i % 3) { 0 -> Color.red(p); 1 -> Color.green(p); else -> Color.blue(p) } }
     }
 }
 
@@ -63,7 +101,10 @@ sealed interface DuplicatesUi {
 }
 
 @HiltViewModel
-class DuplicatesViewModel @Inject constructor(private val session: VaultSession) : ViewModel() {
+class DuplicatesViewModel @Inject constructor(
+    private val session: VaultSession,
+    private val shredder: com.shahaabapps.obscura.vault.Shredder,
+) : ViewModel() {
 
     private val _ui = MutableStateFlow<DuplicatesUi>(DuplicatesUi.Scanning(0, 0))
     val ui: StateFlow<DuplicatesUi> = _ui.asStateFlow()
@@ -102,14 +143,17 @@ class DuplicatesViewModel @Inject constructor(private val session: VaultSession)
         val targets = results.markedFiles
         if (targets.isEmpty()) return
         job = viewModelScope.launch {
-            val vault = session.openVault ?: return@launch
-            var bytes = 0L
-            targets.forEachIndexed { i, file ->
-                _ui.value = DuplicatesUi.Shredding(i, targets.size)
-                vault.shred(file)
-                bytes += file.sizeBytes
+            _ui.value = DuplicatesUi.Shredding(0, targets.size)
+            val done = try {
+                shredder.shred(targets) { n -> _ui.value = DuplicatesUi.Shredding(n, targets.size) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.value = DuplicatesUi.Failed("Shredding stopped: ${e.message}")
+                return@launch
             }
-            _ui.value = DuplicatesUi.Done(targets.size, bytes)
+            // Fewer than asked: the vault was locked first. The rest are still there.
+            _ui.value = DuplicatesUi.Done(done, targets.take(done).sumOf { it.sizeBytes })
         }
     }
 

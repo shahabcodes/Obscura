@@ -68,21 +68,17 @@ fun ImportScreen(viewModel: ImportViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    // Ask once for notifications so the progress notification can show; import works either way.
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        pending?.invoke()
-        pending = null
-    }
+    // Ask once for notifications so the progress notification can show. The import starts
+    // first and never waits for the answer: anything waiting on screen (a rotation, the lock
+    // screen) could be lost, and the picked files with it. Once allowed, the next progress update
+    // shows.
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun withNotificationPermission(action: () -> Unit) {
+        action()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            pending = action
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            action()
         }
     }
 

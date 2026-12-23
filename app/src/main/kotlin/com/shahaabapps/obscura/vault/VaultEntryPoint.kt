@@ -19,4 +19,5 @@ interface VaultEntryPoint {
     fun shareGrants(): com.shahaabapps.obscura.export.ShareGrants
     fun gallerySettings(): com.shahaabapps.obscura.ui.gallery.GallerySettingsStore
     fun similarIndexer(): com.shahaabapps.obscura.similar.SimilarIndexer
+    fun shredder(): Shredder
 }

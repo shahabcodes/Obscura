@@ -14,6 +14,69 @@ class DuplicateLogicTest {
     private fun doc(id: String, sha: String, sealed: Long) =
         VaultFile(id, "$id.pdf", "application/pdf", FileKind.DOCUMENT, 500, 0, sealed, ByteArray(0), sha)
 
+    private fun video(id: String, phash: Long?, durationMs: Long?, size: Long = 1_000, w: Int = 1920, h: Int = 1080, taken: Long = 0) =
+        VaultFile(id, "$id.mp4", "video/mp4", FileKind.VIDEO, size, taken, 0, ByteArray(0), id, w, h, durationMs, phash = phash)
+
+    private val clip = 0x0F0F_F0F0_1234_5678L
+
+    @Test
+    fun theSameVideoSavedTwiceIsFoundAndTheSharperCopyKept() {
+        val original = video("original", clip, 61_000, size = 90_000_000)
+        val whatsapp = video("whatsapp", clip xor 0b1011, 61_040, size = 9_000_000, w = 848, h = 480) // 3 bits off
+        val other = video("other", clip.inv(), 61_000)
+        val g = DuplicateLogic.find(listOf(whatsapp, original, other)).single()
+        assertEquals(DuplicateKind.LOOK_ALIKE, g.kind)
+        assertEquals("original", g.best.id)
+        assertEquals(listOf("whatsapp"), g.extras.map { it.id })
+    }
+
+    @Test
+    fun videosThatLookAlikeButLastDifferentTimesAreNotTheSame() {
+        // Two clips filmed in the same place, 10 s and 40 s long: same middle frame, different videos.
+        val groups = DuplicateLogic.find(listOf(video("short", clip, 10_000), video("long", clip, 40_000)))
+        assertTrue(groups.isEmpty())
+    }
+
+    @Test
+    fun aMatchingMiddleFrameIsNotEnoughOnItsOwn() {
+        val a = video("a", clip, 30_000)
+        val b = video("b", clip, 30_000)
+        assertTrue(DuplicateLogic.find(listOf(a, b)) { _, _ -> false }.isEmpty())
+        assertEquals(1, DuplicateLogic.find(listOf(a, b)) { _, _ -> true }.size)
+    }
+
+    @Test
+    fun framesWithTheSameEdgesInOtherColoursAreDifferent() {
+        val blue = IntArray(48) { if (it % 3 == 2) 220 else 60 }
+        val blueish = IntArray(48) { if (it % 3 == 2) 205 else 70 }
+        val orange = IntArray(48) { if (it % 3 == 0) 230 else 90 }
+        assertTrue(DuplicateLogic.sameFrame(clip, clip xor 0b11, blue, blueish))
+        assertTrue(!DuplicateLogic.sameFrame(clip, clip, blue, orange))
+        assertTrue(!DuplicateLogic.sameFrame(clip, clip.inv(), blue, blue))
+    }
+
+    @Test
+    fun lengthSlackIsASecondOrTwoPercent() {
+        assertTrue(DuplicateLogic.sameLength(5_000, 5_900))
+        assertTrue(!DuplicateLogic.sameLength(5_000, 6_100))
+        assertTrue(DuplicateLogic.sameLength(600_000, 611_000)) // 10 min, 11 s apart: under 2%
+        assertTrue(!DuplicateLogic.sameLength(600_000, 615_000))
+        assertTrue(!DuplicateLogic.sameLength(null, 5_000))
+    }
+
+    @Test
+    fun blankFramesNeverMakeVideosTheSame() {
+        // A black middle frame has no edges: every such video would look alike.
+        val groups = DuplicateLogic.find(listOf(video("a", 0L, 30_000), video("b", 0L, 30_000), video("c", 1L, 30_000)))
+        assertTrue(groups.isEmpty())
+    }
+
+    @Test
+    fun aVideoIsNeverGroupedWithAPhoto() {
+        val groups = DuplicateLogic.find(listOf(video("v", clip, 30_000), photo("p", phash = clip)))
+        assertTrue(groups.isEmpty())
+    }
+
     @Test
     fun dHashComparesNeighbours() {
         // Brightness rising left to right everywhere: no pixel is brighter than its right neighbour.

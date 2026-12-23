@@ -44,7 +44,7 @@ class ImportViewModel @Inject constructor(
     fun beginPicking() {
         if (!pickerOpen) {
             pickerOpen = true
-            autoLock.hold()
+            autoLock.holdForPicker()
         }
     }
 
@@ -52,7 +52,7 @@ class ImportViewModel @Inject constructor(
     private fun endPicking() {
         if (pickerOpen) {
             pickerOpen = false
-            autoLock.release()
+            autoLock.releasePicker()
         }
     }
 

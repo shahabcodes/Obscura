@@ -43,13 +43,58 @@ class OpenVault internal constructor(
         thumbnails.delete(file.id)
     }
 
+    /** The sealed contents and thumbnail of a file already removed from the index. */
+    internal fun dropContents(file: VaultFile) {
+        files.deleteBlob(file.id)
+        thumbnails.delete(file.id)
+    }
+
+    private val gate = Object()
+    private var closed = false
+    private var busy = 0
+
+    /**
+     * Runs [block] with the guarantee that the vault won't close part way through it; returns
+     * null without running it if the vault is already closed. For short steps that must finish
+     * whole, like one batch of a shred: closing waits for them (briefly) instead of pulling the
+     * index out from under a commit.
+     */
+    internal suspend fun <T> whileOpen(block: suspend () -> T): T? {
+        synchronized(gate) {
+            if (closed) return null
+            busy++
+        }
+        try {
+            return block()
+        } finally {
+            synchronized(gate) {
+                busy--
+                gate.notifyAll()
+            }
+        }
+    }
+
     internal fun close() {
+        synchronized(gate) {
+            closed = true
+            // Let a step already under way finish; never wait long, so a panic lock stays instant.
+            val until = System.currentTimeMillis() + CLOSE_WAIT_MS
+            while (busy > 0) {
+                val left = until - System.currentTimeMillis()
+                if (left <= 0) break
+                gate.wait(left)
+            }
+        }
         thumbnails.clear()
         // Key first: a read racing the lock (a share link) can make Room reopen the index on
         // demand, and with the key already gone that reopen fails instead of quietly succeeding.
         databaseKey.wipe()
         database.close()
         keys.close()
+    }
+
+    private companion object {
+        const val CLOSE_WAIT_MS = 2_000L
     }
 }
 

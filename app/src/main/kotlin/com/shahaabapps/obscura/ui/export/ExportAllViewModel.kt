@@ -60,14 +60,14 @@ class ExportAllViewModel @Inject constructor(
     fun beginPicking() {
         if (!picking) {
             picking = true
-            autoLock.hold()
+            autoLock.holdForPicker()
         }
     }
 
     fun endPicking() {
         if (picking) {
             picking = false
-            autoLock.release()
+            autoLock.releasePicker()
         }
     }
 
