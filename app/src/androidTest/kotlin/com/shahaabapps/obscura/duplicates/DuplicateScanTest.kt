@@ -101,10 +101,17 @@ class DuplicateScanTest {
         assertEquals("the large original beats the small re-save", 1600, alike.best.width)
         assertTrue("an unrelated photo is never grouped", groups.none { g -> g.files.any { it.id == other.id } })
 
-        // A second scan reuses the stored fingerprints.
-        var rescanned = -1
-        DuplicateScanner.scan(vault) { _, t -> rescanned = t }
-        assertEquals(-1, rescanned)
+        // A second scan reuses the stored fingerprints: it starts, and stays, at 4 of 4.
+        val rescan = mutableListOf<Pair<Int, Int>>()
+        DuplicateScanner.scan(vault) { d, t -> rescan += d to t }
+        assertEquals(listOf(4 to 4), rescan)
+
+        // A scan cut short (by a lock) picks up where it stopped, and says so: a new photo is
+        // the only one left to read, and progress starts at 4 of 5, not 0.
+        put("new.jpg", stripes(800, 600), 800, 600, 7_000_000_000)
+        val resumed = mutableListOf<Pair<Int, Int>>()
+        DuplicateScanner.scan(vault) { d, t -> resumed += d to t }
+        assertEquals(listOf(4 to 5, 5 to 5), resumed)
         session.lock()
     }
 }

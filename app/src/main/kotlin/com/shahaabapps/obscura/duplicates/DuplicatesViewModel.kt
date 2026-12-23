@@ -41,7 +41,13 @@ object DuplicateScanner {
     /** Fills in missing fingerprints, then groups every file in the vault. */
     suspend fun scan(vault: OpenVault, onProgress: (done: Int, total: Int) -> Unit): List<DuplicateGroup> = withContext(Dispatchers.IO) {
         val dao = vault.database.files()
-        val pending = dao.all().filter { (it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO) && it.phash == null }
+        val pictures = dao.all().filter { it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO }
+        val pending = pictures.filter { it.phash == null }
+        // Each fingerprint is saved as soon as it's taken, so a scan cut short by a lock picks
+        // up where it stopped. Progress counts against every photo and video, so it shows that
+        // too instead of starting again from 0%.
+        val already = pictures.size - pending.size
+        onProgress(already, pictures.size)
         pending.forEachIndexed { index, file ->
             coroutineContext.ensureActive()
             val picture = if (file.kind == FileKind.VIDEO) {
@@ -55,7 +61,7 @@ object DuplicateScanner {
                 dao.setPhash(file.id, fingerprint(it))
                 if (file.kind == FileKind.VIDEO) it.recycle()
             }
-            onProgress(index + 1, pending.size)
+            onProgress(already + index + 1, pictures.size)
         }
         // Candidate videos are confirmed on frames a quarter, half and three quarters in, by their
         // edges and their colours (the fingerprint sees only light and dark, so two plain scenes

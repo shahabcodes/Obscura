@@ -8,6 +8,14 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-23
+
+### Fixed
+- **Duplicates looked like it started over after the vault locked.** Each photo and video is fingerprinted once and kept, so a scan cut short by a lock already carried on where it stopped. The counter only counted what was left, though, so it showed 0% again. It now counts against all your photos and videos, and picks up at, say, 12,400 of 29,084.
+
+### Tests
+- A second scan starts and ends at 4 of 4; after one new photo it runs 4 of 5, then 5 of 5.
+
 ## [0.21.0] - 2026-12-23
 
 ### Fixed
