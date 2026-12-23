@@ -207,6 +207,49 @@ class AutoLockTest {
         }
     }
 
+    /**
+     * Save copy, with the auto-lock delay running out while the save picker is up (0.20.1 lost
+     * the copy). The lock screen comes up on the way back, but the copy is still written behind
+     * it, and the vault locks once it's done.
+     */
+    @Test
+    fun aSlowSavePickerStillSavesTheCopy() {
+        val autoLock = entry.autoLock()
+        autoLock.delayMs = 500
+        val session = entry.session()
+        foregroundThenUnlock().use {
+            val bytes = ByteArray(200_000) { (it * 31).toByte() }
+            val file = runBlocking {
+                session.openVault!!.files.put(bytes.inputStream(), com.shahaabapps.obscura.vault.IncomingFile("IMG_0001.jpg", "image/jpeg", 1_700_000_000_000))
+            }
+            val out = java.io.File(context.cacheDir, "saved-copy.jpg").apply { delete() }
+            lateinit var gallery: com.shahaabapps.obscura.ui.gallery.GalleryViewModel
+            instrumentation.runOnMainSync {
+                gallery = com.shahaabapps.obscura.ui.gallery.GalleryViewModel(
+                    session, entry.gallerySettings(), entry.exportManager(), entry.shareGrants(), autoLock,
+                )
+                gallery.beginPicking() // Save copy opens the save picker
+                autoLock.onStop(FakeOwner)
+            }
+            Thread.sleep(1_200) // the user takes their time in the picker
+            instrumentation.runOnMainSync {
+                autoLock.onStart(FakeOwner)
+                gallery.exportFile(android.net.Uri.fromFile(out), file) // the picker returns
+            }
+            try {
+                val end = System.currentTimeMillis() + 10_000
+                while (!entry.exportManager().progress.value.finished && System.currentTimeMillis() < end) Thread.sleep(100)
+                val progress = entry.exportManager().progress.value
+                assertTrue("the copy was saved: $progress", progress.exported == 1)
+                assertTrue("the copy is whole", out.readBytes().contentEquals(bytes))
+                assertTrue("then the lock that fell due happens", waitForLock(3_000))
+            } finally {
+                out.delete()
+                entry.exportManager().reset()
+            }
+        }
+    }
+
     /** Stands in for the process lifecycle owner, so leaving and returning can be driven exactly. */
     private object FakeOwner : androidx.lifecycle.LifecycleOwner {
         override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)

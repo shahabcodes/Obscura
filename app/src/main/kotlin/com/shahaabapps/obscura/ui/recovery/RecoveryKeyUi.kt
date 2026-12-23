@@ -125,8 +125,8 @@ class RecoveryPdfViewModel @Inject constructor(
     }
 
     fun save(target: Uri?, recoveryKey: String) {
-        release()
         if (target == null) {
+            release()
             _state.update { it.copy(busy = false) }
             return
         }
@@ -141,6 +141,8 @@ class RecoveryPdfViewModel @Inject constructor(
                 }
             }
             password.fill(' ')
+            // Only now: letting go before the PDF was written could lock the vault under it.
+            release()
             _state.value = if (result.isSuccess) PdfExport(saved = true)
             else _state.value.copy(busy = false, error = "The PDF couldn't be saved: ${result.exceptionOrNull()?.message}")
         }

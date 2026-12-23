@@ -8,6 +8,14 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-23
+
+### Fixed
+- **Save copy could lose the copy.** If auto-lock ran out while the save picker was open (after 30 seconds by default, or at once with Instantly), Obscura let go of the vault before the copy started, so the vault locked first and nothing was saved. The copy now starts first: the lock screen still comes up, and the copy is written behind it. Saving a selection into a folder and saving the recovery-key PDF had the same fault and are fixed too.
+
+### Tests
+- A save picker left open past the auto-lock delay still saves a whole copy, then the vault locks. The test fails on 0.20.1, as on the phone, and passes now; checked by hand on a release build too.
+
 ## [0.20.1] - 2026-12-11
 
 ### Fixed

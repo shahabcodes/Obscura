@@ -223,8 +223,13 @@ class GalleryViewModel @Inject constructor(
 
     /** Saves decrypted copies of [files] into the picked folder. */
     fun exportTo(tree: Uri?, files: List<VaultFile>) {
-        endPicking()
-        if (tree != null && exportManager.exportToFolder(tree, files)) endSelecting()
+        // The export takes its own hold before the picker's goes back. The other way round, a
+        // lock that fell due while the picker was up happens in between and the copy is lost.
+        try {
+            if (tree != null && exportManager.exportToFolder(tree, files)) endSelecting()
+        } finally {
+            endPicking()
+        }
     }
 
     /**
@@ -232,9 +237,13 @@ class GalleryViewModel @Inject constructor(
      * if the file is gone (shredded meanwhile), the empty document the picker made is removed.
      */
     fun exportFile(target: Uri?, file: VaultFile?) {
-        endPicking()
-        if (target == null) return
-        if (file == null || !exportManager.exportFile(target, file)) exportManager.discard(target)
+        // As above: start the copy (and its hold) first, then let go of the picker's hold.
+        try {
+            if (target == null) return
+            if (file == null || !exportManager.exportFile(target, file)) exportManager.discard(target)
+        } finally {
+            endPicking()
+        }
     }
 
     fun cancelExport() = exportManager.cancel()
