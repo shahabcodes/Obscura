@@ -142,4 +142,28 @@ class DuplicateLogicTest {
         // 1–2 and 1–3 are 5 bits apart; 2–3 is 10. All three end up together.
         assertEquals(3, DuplicateLogic.find(list).single().files.size)
     }
+
+    @Test
+    fun storedVideoFramesReadBackTheSame() {
+        val frames = listOf(
+            DuplicateLogic.VideoFrame(-1L, IntArray(48) { it * 5 }),
+            DuplicateLogic.VideoFrame(0x1234_5678_9ABC_DEF0, IntArray(48) { 255 - it }),
+        )
+        val back = DuplicateLogic.unpackFrames(DuplicateLogic.packFrames(frames))!!
+        assertEquals(frames.map { it.edges }, back.map { it.edges })
+        assertEquals(frames.map { it.colours.toList() }, back.map { it.colours.toList() })
+        assertTrue(DuplicateLogic.unpackFrames(ByteArray(0)) == null)
+        assertTrue(DuplicateLogic.unpackFrames(null) == null)
+    }
+
+    @Test
+    fun onlyVideosThatMightBeCopiesNeedTheirFramesRead() {
+        val h = 0x0F0F_0F0F_0F0F_0F0FL
+        val a = video("a", h, 10_000)
+        val b = video("b", h xor 0b111, 10_300)
+        val far = video("far", h.inv(), 10_000)
+        val longer = video("longer", h, 60_000)
+        val exact = video("exact", h, 10_000).copy(sha256 = "a")
+        assertEquals(setOf("a", "b"), DuplicateLogic.videoCandidates(listOf(a, b, far, longer, exact)).map { it.id }.toSet())
+    }
 }

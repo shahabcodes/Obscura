@@ -8,6 +8,15 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-26
+
+### Fixed
+- **Duplicates could sit at 100% and never show results.** Once every photo and video was fingerprinted, videos that might be copies of each other were checked on three more frames each. On a phone with many videos that could take a long time, showed no progress, and wasn't kept, so the vault locking threw it away and the next visit started it over. Those checks now show their own progress ("Checking videos that might be copies…", so many of so many videos), and each video's result is kept the moment it's read, so a scan cut short carries on where it stopped. A video's three frames are also read in one pass instead of three, and a video with no picture to read is no longer tried again on every scan (one that failed for a passing reason, like low memory, still is).
+
+### Tests
+- Stored video frames read back the same; only videos matching another on length and middle frame need their frames read, and exact copies never do.
+- After a scan finds a re-sent clip, a second scan reads no video again and finds the same group.
+
 ## [0.21.1] - 2026-12-23
 
 ### Fixed

@@ -80,6 +80,62 @@ object DuplicateLogic {
 
     fun distance(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
 
+    /** Where in a video the frames that confirm a match are taken. */
+    val VIDEO_CHECKPOINTS = listOf(0.25, 0.5, 0.75)
+
+    /** One confirming frame: its edges (dHash) and its colours (4×4 RGB, 48 values 0-255). */
+    class VideoFrame(val edges: Long, val colours: IntArray)
+
+    /** Packs confirming frames for storing: 8 bytes of edges and 48 of colour each. */
+    fun packFrames(frames: List<VideoFrame>): ByteArray {
+        val out = java.nio.ByteBuffer.allocate(frames.size * 56)
+        frames.forEach { f ->
+            out.putLong(f.edges)
+            f.colours.forEach { out.put(it.toByte()) }
+        }
+        return out.array()
+    }
+
+    /** The reverse of [packFrames]; null for an empty (unreadable) or damaged record. */
+    fun unpackFrames(bytes: ByteArray?): List<VideoFrame>? {
+        if (bytes == null || bytes.isEmpty() || bytes.size % 56 != 0) return null
+        val buf = java.nio.ByteBuffer.wrap(bytes)
+        return List(bytes.size / 56) {
+            val edges = buf.getLong()
+            VideoFrame(edges, IntArray(48) { buf.get().toInt() and 0xFF })
+        }
+    }
+
+    /** Two videos are the same clip at every confirming frame. */
+    fun sameFrames(a: List<VideoFrame>, b: List<VideoFrame>): Boolean =
+        a.size == b.size && a.indices.all { sameFrame(a[it].edges, b[it].edges, a[it].colours, b[it].colours) }
+
+    private fun exactExtras(files: List<VaultFile>): Set<String> =
+        files.groupBy { it.sha256 }.values.filter { it.size > 1 }.flatMap { same ->
+            val best = same.minWith(compareBy<VaultFile> { it.sealedAt }.thenBy { it.id })
+            same.filter { it.id != best.id }.map { it.id }
+        }.toSet()
+
+    private fun comparableVideos(files: List<VaultFile>, exactExtras: Set<String>) = files.filter {
+        it.kind == FileKind.VIDEO && it.phash != null && telling(it.phash) && it.id !in exactExtras
+    }
+
+    private fun mightBeSameVideo(a: VaultFile, b: VaultFile) =
+        sameLength(a.durationMs, b.durationMs) && distance(a.phash!!, b.phash!!) <= VIDEO_LOOK_ALIKE_BITS
+
+    /**
+     * Videos that match another on length and middle frame, so need their confirming frames
+     * read before [find] can decide. Usually a handful; every other video is settled already.
+     */
+    fun videoCandidates(files: List<VaultFile>): List<VaultFile> {
+        val videos = comparableVideos(files, exactExtras(files))
+        val out = LinkedHashSet<VaultFile>()
+        for (i in videos.indices) for (j in i + 1 until videos.size) {
+            if (mightBeSameVideo(videos[i], videos[j])) { out += videos[i]; out += videos[j] }
+        }
+        return out.toList()
+    }
+
     /**
      * [sameVideo] gets the last word on two videos whose middle frames and lengths match: one
      * frame is a hint, not proof, so the scanner compares more of each clip there.
@@ -127,9 +183,7 @@ object DuplicateLogic {
         }
 
         // Videos: the same clip saved more than once.
-        val videos = files.filter {
-            it.kind == FileKind.VIDEO && it.phash != null && telling(it.phash) && it.id !in exactExtras
-        }
+        val videos = comparableVideos(files, exactExtras)
         val videoParent = IntArray(videos.size) { it }
         fun videoRoot(i: Int): Int {
             var r = i
@@ -138,8 +192,7 @@ object DuplicateLogic {
         }
         for (i in videos.indices) {
             for (j in i + 1 until videos.size) {
-                if (!sameLength(videos[i].durationMs, videos[j].durationMs)) continue
-                if (distance(videos[i].phash!!, videos[j].phash!!) > VIDEO_LOOK_ALIKE_BITS) continue
+                if (!mightBeSameVideo(videos[i], videos[j])) continue
                 if (!sameVideo(videos[i], videos[j])) continue
                 val ri = videoRoot(i)
                 val rj = videoRoot(j)

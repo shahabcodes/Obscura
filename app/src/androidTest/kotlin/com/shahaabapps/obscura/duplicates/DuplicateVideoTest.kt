@@ -159,6 +159,16 @@ class DuplicateVideoTest {
         assertEquals(setOf(original.id, resent.id), g.files.map { it.id }.toSet())
         assertEquals("the sharper copy is kept", original.id, g.best.id)
         assertEquals(listOf(resent.id), g.extras.map { it.id })
+
+        // The frames read to confirm the match are kept, so the next scan (say after a lock cut
+        // this one short) reads none again and finds the same group.
+        val vault = fixture.entry.session().openVault!!
+        val stored = vault.database.files().all().filter { it.vframes != null }.map { it.id }.toSet()
+        assertTrue("the two copies' frames are kept", stored.containsAll(setOf(original.id, resent.id)))
+        var reread = 0
+        val again = DuplicateScanner.scan(vault, onVideoProgress = { _, _ -> reread++ }) { _, _ -> }
+        assertEquals("no video read twice", 0, reread)
+        assertEquals(setOf(original.id, resent.id), again.single().files.map { it.id }.toSet())
     }
 
     @Test

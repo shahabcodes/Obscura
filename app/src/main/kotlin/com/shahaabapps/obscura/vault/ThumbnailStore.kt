@@ -157,6 +157,34 @@ class ThumbnailStore(
         null
     }
 
+    /**
+     * Frames at each of [fractions] of the way through a video, read in one pass over its
+     * sealed contents. Null when the video has no picture there (it can't be read); throws when
+     * reading failed for some other reason (low memory, a busy decoder), which may pass.
+     */
+    fun videoFramesAt(file: VaultFile, fractions: List<Double>, maxSide: Int): List<Bitmap>? =
+        withRetriever(file) { retriever ->
+            val durationMs = file.durationMs
+                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?: 0L
+            val frames = mutableListOf<Bitmap>()
+            try {
+                for (fraction in fractions) {
+                    val us = (durationMs * fraction).toLong() * 1000
+                    val frame = retriever.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, maxSide, maxSide)
+                    if (frame == null) {
+                        frames.forEach { it.recycle() }
+                        return@withRetriever null
+                    }
+                    frames += frame
+                }
+            } catch (e: Exception) {
+                frames.forEach { it.recycle() }
+                throw e
+            }
+            frames
+        }
+
     private fun embeddedArt(file: VaultFile): Bitmap? = withRetriever(file) { retriever ->
         retriever.embeddedPicture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.let { scaleToFit(it, THUMB_SIDE) }
     }

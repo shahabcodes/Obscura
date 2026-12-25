@@ -92,7 +92,11 @@ fun DuplicatesScreen(onBack: () -> Unit, viewModel: DuplicatesViewModel = hiltVi
             }
         }
         when (val state = ui) {
-            is DuplicatesUi.Scanning -> Scanning(state)
+            is DuplicatesUi.Scanning -> if (state.videos) {
+                Scanning(state, title = "Checking videos that might be copies…", unit = "VIDEOS")
+            } else {
+                Scanning(state)
+            }
             is DuplicatesUi.Results -> Results(state, viewModel, onShred = { confirm = true })
             is DuplicatesUi.Shredding -> Scanning(DuplicatesUi.Scanning(state.done, state.total), title = "Shredding copies…")
             is DuplicatesUi.Done -> Done(state, onBack)
@@ -122,7 +126,7 @@ fun DuplicatesScreen(onBack: () -> Unit, viewModel: DuplicatesViewModel = hiltVi
 }
 
 @Composable
-private fun Scanning(state: DuplicatesUi.Scanning, title: String = "Comparing photos and videos on this phone…") {
+private fun Scanning(state: DuplicatesUi.Scanning, title: String = "Comparing photos and videos on this phone…", unit: String = "PHOTOS & VIDEOS") {
     val pct = if (state.total == 0) 0 else state.done * 100 / state.total
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -133,7 +137,7 @@ private fun Scanning(state: DuplicatesUi.Scanning, title: String = "Comparing ph
         }
         Spacer(Modifier.height(24.dp))
         Text("$pct%", style = PrismType.stat, color = Prism.Paper)
-        Text(if (state.total > 0) "%,d / %,d PHOTOS & VIDEOS".format(state.done, state.total) else "READING THE INDEX", style = PrismType.label, color = Prism.Muted)
+        Text(if (state.total > 0) "%,d / %,d $unit".format(state.done, state.total) else "READING THE INDEX", style = PrismType.label, color = Prism.Muted)
         Spacer(Modifier.height(16.dp))
         Text(title, style = PrismType.body, color = Prism.Muted)
     }

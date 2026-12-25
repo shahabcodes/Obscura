@@ -40,6 +40,12 @@ data class VaultFile(
     val albumId: String? = null,
     /** 64-bit visual fingerprint (dHash) of a photo, or of a video's middle frame, for finding look-alikes. Computed on demand. */
     val phash: Long? = null,
+    /**
+     * A video's frames a quarter, half and three quarters in, as Duplicates compares them (see
+     * DuplicateLogic.VideoFrames). Read only for videos that might be copies of another, and
+     * kept so a scan cut short doesn't read them again. Empty when the video couldn't be read.
+     */
+    @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val vframes: ByteArray? = null,
 ) {
     override fun equals(other: Any?) = other is VaultFile && other.id == id && other.sha256 == sha256 && other.name == name &&
         other.favorite == favorite && other.albumId == albumId
@@ -186,6 +192,9 @@ interface FileDao {
     @Query("UPDATE files SET phash = :phash WHERE id = :id")
     suspend fun setPhash(id: String, phash: Long)
 
+    @Query("UPDATE files SET vframes = :frames WHERE id = :id")
+    suspend fun setVideoFrames(id: String, frames: ByteArray)
+
     @Query("SELECT * FROM files")
     suspend fun all(): List<VaultFile>
 
@@ -283,9 +292,9 @@ fun likePattern(query: String): String =
 
 @Database(
     entities = [VaultFile::class, Album::class, FileEmbedding::class, ClipEmbedding::class],
-    version = 6,
+    version = 7,
     exportSchema = true,
-    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6)],
+    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6), androidx.room.AutoMigration(from = 6, to = 7)],
 )
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun files(): FileDao

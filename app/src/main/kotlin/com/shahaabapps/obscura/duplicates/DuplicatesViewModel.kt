@@ -39,7 +39,11 @@ object DuplicateScanner {
     }
 
     /** Fills in missing fingerprints, then groups every file in the vault. */
-    suspend fun scan(vault: OpenVault, onProgress: (done: Int, total: Int) -> Unit): List<DuplicateGroup> = withContext(Dispatchers.IO) {
+    suspend fun scan(
+        vault: OpenVault,
+        onVideoProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        onProgress: (done: Int, total: Int) -> Unit,
+    ): List<DuplicateGroup> = withContext(Dispatchers.IO) {
         val dao = vault.database.files()
         val pictures = dao.all().filter { it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO }
         val pending = pictures.filter { it.phash == null }
@@ -63,26 +67,45 @@ object DuplicateScanner {
             }
             onProgress(already + index + 1, pictures.size)
         }
-        // Candidate videos are confirmed on frames a quarter, half and three quarters in, by their
-        // edges and their colours (the fingerprint sees only light and dark, so two plain scenes
-        // in different colours can share one). Only pairs that already match on the middle frame
-        // and length get this far, so it's a handful.
-        val checkpoints = HashMap<String, List<Checkpoint>?>()
-        fun checkpointsOf(file: VaultFile): List<Checkpoint>? = checkpoints.getOrPut(file.id) {
-            listOf(0.25, 0.5, 0.75).map { at ->
-                vault.thumbnails.videoFrameAt(file, at, VIDEO_FRAME_SIDE)?.let { frame ->
-                    Checkpoint(fingerprint(frame), colours(frame)).also { frame.recycle() }
-                } ?: return@getOrPut null
+        // Videos that match another on length and middle frame are confirmed on frames a
+        // quarter, half and three quarters in, by their edges and their colours (the fingerprint
+        // sees only light and dark, so two plain scenes in different colours can share one).
+        // Reading those frames is the slow part of a scan, so each video's are kept once read:
+        // a scan cut short by a lock carries on from there, with its own progress.
+        val candidates = DuplicateLogic.videoCandidates(dao.all())
+        val unread = candidates.filter { it.vframes == null }
+        val confirmed = candidates.size - unread.size
+        if (unread.isNotEmpty()) onVideoProgress(confirmed, candidates.size)
+        unread.forEachIndexed { index, file ->
+            coroutineContext.ensureActive()
+            val frames = try {
+                vault.thumbnails.videoFramesAt(file, DuplicateLogic.VIDEO_CHECKPOINTS, VIDEO_FRAME_SIDE)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Reading failed for a reason that may pass (low memory, a busy decoder):
+                // leave it unread, so it isn't compared this time and is tried again next scan.
+                onVideoProgress(confirmed + index + 1, candidates.size)
+                return@forEachIndexed
             }
+            val packed = if (frames == null) {
+                ByteArray(0) // no picture to read: never a match, and not tried again
+            } else {
+                try {
+                    DuplicateLogic.packFrames(frames.map { DuplicateLogic.VideoFrame(fingerprint(it), colours(it)) })
+                } finally {
+                    frames.forEach { it.recycle() }
+                }
+            }
+            dao.setVideoFrames(file.id, packed)
+            onVideoProgress(confirmed + index + 1, candidates.size)
         }
         DuplicateLogic.find(dao.all()) { a, b ->
-            val ca = checkpointsOf(a)
-            val cb = checkpointsOf(b)
-            ca != null && cb != null && ca.indices.all { DuplicateLogic.sameFrame(ca[it].edges, cb[it].edges, ca[it].colours, cb[it].colours) }
+            val fa = DuplicateLogic.unpackFrames(a.vframes)
+            val fb = DuplicateLogic.unpackFrames(b.vframes)
+            fa != null && fb != null && DuplicateLogic.sameFrames(fa, fb)
         }
     }
-
-    private class Checkpoint(val edges: Long, val colours: IntArray)
 
     /** The frame shrunk to 4×4, as 48 colour values: what's where, in what colour. */
     fun colours(bitmap: Bitmap): IntArray {
@@ -95,7 +118,8 @@ object DuplicateScanner {
 }
 
 sealed interface DuplicatesUi {
-    data class Scanning(val done: Int, val total: Int) : DuplicatesUi
+    /** [videos]: comparing possible video copies, after every photo and video is fingerprinted. */
+    data class Scanning(val done: Int, val total: Int, val videos: Boolean = false) : DuplicatesUi
     data class Results(val groups: List<DuplicateGroup>, val marked: Set<String>, val filter: DuplicateKind?) : DuplicatesUi {
         val visible get() = if (filter == null) groups else groups.filter { it.kind == filter }
         val markedFiles get() = groups.flatMap { it.files }.distinctBy { it.id }.filter { it.id in marked }
@@ -126,7 +150,10 @@ class DuplicatesViewModel @Inject constructor(
         job = viewModelScope.launch {
             val vault = session.openVault ?: return@launch
             try {
-                val groups = DuplicateScanner.scan(vault) { done, total -> _ui.value = DuplicatesUi.Scanning(done, total) }
+                val groups = DuplicateScanner.scan(
+                    vault,
+                    onVideoProgress = { done, total -> _ui.value = DuplicatesUi.Scanning(done, total, videos = true) },
+                ) { done, total -> _ui.value = DuplicatesUi.Scanning(done, total) }
                 // Suggest shredding every copy except the best one in each group.
                 _ui.value = DuplicatesUi.Results(groups, groups.flatMap { g -> g.extras.map { it.id } }.toSet(), null)
             } catch (e: kotlinx.coroutines.CancellationException) {
