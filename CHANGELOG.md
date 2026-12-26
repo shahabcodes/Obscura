@@ -8,6 +8,17 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-27
+
+### Added
+- **Compare look-alike videos side by side.** Look-alike sets with two or more videos have a Compare button. It plays two copies together, one above the other or side by side (the button at the top switches; it starts stacked when the phone is upright and side by side when it's turned). One play button and one seek bar drive both, and the second copy is kept in step with the first. Each copy shows its resolution, length and size. Sound comes from one copy at a time; tap the speaker on the other to hear it instead. Mark or keep each copy right there. In sets of three or more, Other copy swaps in the next one. A copy that can't be played says so. The picture is kept out of screenshots and screen recordings like the rest of the vault's video.
+- **Resolution on every copy in Duplicates.** Each copy now shows its width × height under the size (videos already show their length on the picture), so you can tell which one is the better copy before opening anything.
+
+### Tests
+- Two real, differently encoded copies of a clip play together from Compare: both draw a picture, pause together, switch sound and layout, and marking or keeping a copy there changes it in the set.
+- Compare takes the place of the Duplicates list, so nothing under it can be tapped or read out by accident.
+- How copies are ordered and swapped, when the second is put back in step, and which sets can be compared.
+
 ## [0.21.3] - 2026-12-26
 
 ### Added

@@ -233,4 +233,12 @@ class DuplicatesViewModel @Inject constructor(
     }
 
     suspend fun thumbnail(file: VaultFile): Bitmap? = session.openVault?.thumbnails?.thumbnail(file)
+
+    /** Reads sealed copies for the side-by-side player. Null once the vault has locked. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun dataSourceFactory(files: List<VaultFile>): androidx.media3.datasource.DataSource.Factory? {
+        val vault = session.openVault ?: return null
+        val byId = files.associateBy { it.id }
+        return com.shahaabapps.obscura.media.SealedDataSource.Factory(vault.keys.fileCipher, vault.files) { id -> byId[id] }
+    }
 }

@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,7 @@ import com.shahaabapps.obscura.ui.components.RoundIconButton
 import com.shahaabapps.obscura.ui.components.SensitiveWindow
 import com.shahaabapps.obscura.ui.components.prismBlock
 import com.shahaabapps.obscura.ui.gallery.MediaTile
+
 import com.shahaabapps.obscura.ui.screens.formatBytes
 import com.shahaabapps.obscura.ui.theme.Prism
 import com.shahaabapps.obscura.ui.theme.PrismType
@@ -81,26 +83,41 @@ import java.util.Date
 fun DuplicatesScreen(onBack: () -> Unit, viewModel: DuplicatesViewModel = hiltViewModel()) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     var confirm by remember { mutableStateOf(false) }
+    // The set being played side by side, by key so it survives a turn of the phone.
+    var comparing by rememberSaveable { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding()) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack)
-            Spacer(Modifier.width(12.dp))
-            Text("Duplicates", style = PrismType.title, color = Prism.Paper, modifier = Modifier.weight(1f))
-            if (ui is DuplicatesUi.Results || ui is DuplicatesUi.Done) {
-                TextButton(onClick = viewModel::scan) { Text("Rescan", color = Prism.Paper, style = PrismType.body) }
-            }
+    val shown = ui as? DuplicatesUi.Results
+    val compared = comparing?.let { key ->
+        shown?.groups?.firstOrNull { it.key == key }?.let { it to true } ?: shown?.kept?.firstOrNull { it.key == key }?.let { it to false }
+    }
+    // In place of the list, not over it: nothing of the list can be tapped or read out unseen.
+    if (compared != null && shown != null) {
+        CompareScreen(compared.first, shown.marked, canMark = compared.second, viewModel = viewModel, onClose = { comparing = null })
+    } else {
+        if (comparing != null && ui !is DuplicatesUi.Scanning) {
+            // The set is gone (shredded, rescanned away): nothing left to compare.
+            LaunchedEffect(Unit) { comparing = null }
         }
-        when (val state = ui) {
-            is DuplicatesUi.Scanning -> if (state.videos) {
-                Scanning(state, title = "Checking videos that might be copies…", unit = "VIDEOS")
-            } else {
-                Scanning(state)
+        Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack)
+                Spacer(Modifier.width(12.dp))
+                Text("Duplicates", style = PrismType.title, color = Prism.Paper, modifier = Modifier.weight(1f))
+                if (ui is DuplicatesUi.Results || ui is DuplicatesUi.Done) {
+                    TextButton(onClick = viewModel::scan) { Text("Rescan", color = Prism.Paper, style = PrismType.body) }
+                }
             }
-            is DuplicatesUi.Results -> Results(state, viewModel, onShred = { confirm = true })
-            is DuplicatesUi.Shredding -> Scanning(DuplicatesUi.Scanning(state.done, state.total), title = "Shredding copies…")
-            is DuplicatesUi.Done -> Done(state, onBack)
-            is DuplicatesUi.Failed -> Text(state.message, style = PrismType.body, color = Prism.Orange, modifier = Modifier.padding(24.dp))
+            when (val state = ui) {
+                is DuplicatesUi.Scanning -> if (state.videos) {
+                    Scanning(state, title = "Checking videos that might be copies…", unit = "VIDEOS")
+                } else {
+                    Scanning(state)
+                }
+                is DuplicatesUi.Results -> Results(state, viewModel, onShred = { confirm = true }, onCompare = { comparing = it.key })
+                is DuplicatesUi.Shredding -> Scanning(DuplicatesUi.Scanning(state.done, state.total), title = "Shredding copies…")
+                is DuplicatesUi.Done -> Done(state, onBack)
+                is DuplicatesUi.Failed -> Text(state.message, style = PrismType.body, color = Prism.Orange, modifier = Modifier.padding(24.dp))
+            }
         }
     }
 
@@ -152,7 +169,7 @@ private fun Scanning(state: DuplicatesUi.Scanning, title: String = "Comparing ph
 }
 
 @Composable
-private fun Results(state: DuplicatesUi.Results, viewModel: DuplicatesViewModel, onShred: () -> Unit) {
+private fun Results(state: DuplicatesUi.Results, viewModel: DuplicatesViewModel, onShred: () -> Unit, onCompare: (DuplicateGroup) -> Unit) {
     if (state.groups.isEmpty()) {
         EmptyState("No duplicates found.", Modifier.padding(24.dp), text = "Every file in your vault is unique.")
         return
@@ -195,7 +212,7 @@ private fun Results(state: DuplicatesUi.Results, viewModel: DuplicatesViewModel,
             }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(state.visible, key = { g -> g.key }) { group -> GroupCard(group, state.marked, viewModel, kept = state.showKept) }
+            items(state.visible, key = { g -> g.key }) { group -> GroupCard(group, state.marked, viewModel, kept = state.showKept, onCompare = onCompare) }
         }
         Box(Modifier.padding(16.dp)) {
             PillButton(
@@ -209,7 +226,7 @@ private fun Results(state: DuplicatesUi.Results, viewModel: DuplicatesViewModel,
 }
 
 @Composable
-private fun GroupCard(group: DuplicateGroup, marked: Set<String>, viewModel: DuplicatesViewModel, kept: Boolean = false) {
+private fun GroupCard(group: DuplicateGroup, marked: Set<String>, viewModel: DuplicatesViewModel, kept: Boolean = false, onCompare: (DuplicateGroup) -> Unit = {}) {
     val kindColor = when (group.kind) {
         DuplicateKind.EXACT -> Prism.Orange
         DuplicateKind.LOOK_ALIKE -> Prism.Cobalt
@@ -223,14 +240,26 @@ private fun GroupCard(group: DuplicateGroup, marked: Set<String>, viewModel: Dup
             Text("${group.files.size} COPIES", style = PrismType.label, color = Prism.Muted)
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            if (kept) "Suggest again" else "Keep all",
-            style = PrismType.button,
-            color = Prism.Mint,
-            modifier = Modifier.clip(CircleShape).background(Prism.SurfaceHigh)
-                .clickable(role = Role.Button) { if (kept) viewModel.suggestAgain(group) else viewModel.keepAll(group) }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                if (kept) "Suggest again" else "Keep all",
+                style = PrismType.button,
+                color = Prism.Mint,
+                modifier = Modifier.clip(CircleShape).background(Prism.SurfaceHigh)
+                    .clickable(role = Role.Button) { if (kept) viewModel.suggestAgain(group) else viewModel.keepAll(group) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+            if (CompareLogic.canCompare(group)) {
+                Text(
+                    "Compare",
+                    style = PrismType.button,
+                    color = Prism.Sun,
+                    modifier = Modifier.clip(CircleShape).background(Prism.SurfaceHigh)
+                        .clickable(role = Role.Button, onClickLabel = "Play copies side by side") { onCompare(group) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             group.files.forEach { file -> CopyTile(file, isBest = file.id == group.best.id, isMarked = !kept && file.id in marked, viewModel, enabled = !kept) }
@@ -264,6 +293,7 @@ private fun CopyTile(file: VaultFile, isBest: Boolean, isMarked: Boolean, viewMo
             }
         }
         Text(formatBytes(file.sizeBytes), style = PrismType.label, color = Prism.Muted)
+        CompareLogic.dimensions(file)?.let { Text(it, style = PrismType.label, color = Prism.Muted, maxLines = 1) }
         Text(DateFormat.getDateInstance(DateFormat.SHORT).format(Date(file.takenAt)), style = PrismType.label, color = Prism.Muted)
     }
 }
