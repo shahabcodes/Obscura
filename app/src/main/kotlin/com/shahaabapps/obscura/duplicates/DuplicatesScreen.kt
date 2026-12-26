@@ -113,7 +113,15 @@ fun DuplicatesScreen(onBack: () -> Unit, viewModel: DuplicatesViewModel = hiltVi
                 SensitiveWindow()
                 Text("Shred ${results.markedFiles.size} copies?", style = PrismType.heading, color = Prism.Paper)
             },
-            text = { Text("Frees ${formatBytes(results.markedBytes)}. Their keys are destroyed, so they can't be recovered. The copy marked BEST in each set is kept unless you marked it too.", style = PrismType.body, color = Prism.Muted) },
+            text = {
+                val losing = results.losingEveryCopy
+                val warning = if (losing > 0) {
+                    " Every copy is marked in $losing ${if (losing == 1) "set" else "sets"}, so nothing of ${if (losing == 1) "it" else "them"} will be left."
+                } else {
+                    ""
+                }
+                Text("Frees ${formatBytes(results.markedBytes)}. Their keys are destroyed, so they can't be recovered. The copy marked BEST in each set is kept unless you marked it too.$warning", style = PrismType.body, color = if (losing > 0) Prism.Orange else Prism.Muted)
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
@@ -156,9 +164,14 @@ private fun Results(state: DuplicatesUi.Results, viewModel: DuplicatesViewModel,
                 Text(formatBytes(state.markedBytes), style = PrismType.stat, color = Prism.Ink)
                 Text("${state.markedFiles.size} marked across ${state.groups.size} sets · best copy kept", style = PrismType.label, color = Prism.Ink)
             }
+            Text(
+                "Tap a copy to keep it or mark it. Keep all if a set isn't really duplicates; it won't be suggested again.",
+                style = PrismType.body,
+                color = Prism.Muted,
+            )
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 (listOf<DuplicateKind?>(null) + DuplicateKind.entries).forEach { kind ->
-                    val on = state.filter == kind
+                    val on = !state.showKept && state.filter == kind
                     val count = if (kind == null) state.groups.size else state.groups.count { it.kind == kind }
                     Text(
                         "${kind?.label ?: "All"} · $count",
@@ -169,10 +182,20 @@ private fun Results(state: DuplicatesUi.Results, viewModel: DuplicatesViewModel,
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                     )
                 }
+                if (state.kept.isNotEmpty()) {
+                    Text(
+                        "Kept · ${state.kept.size}",
+                        style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
+                        color = if (state.showKept) Prism.Ink else Prism.Paper,
+                        modifier = Modifier.clip(CircleShape).background(if (state.showKept) Prism.Paper else Prism.Surface)
+                            .selectable(selected = state.showKept, role = Role.Tab) { viewModel.showKept() }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                }
             }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(state.visible, key = { g -> g.files.joinToString { it.id } }) { group -> GroupCard(group, state.marked, viewModel) }
+            items(state.visible, key = { g -> g.key }) { group -> GroupCard(group, state.marked, viewModel, kept = state.showKept) }
         }
         Box(Modifier.padding(16.dp)) {
             PillButton(
@@ -186,7 +209,7 @@ private fun Results(state: DuplicatesUi.Results, viewModel: DuplicatesViewModel,
 }
 
 @Composable
-private fun GroupCard(group: DuplicateGroup, marked: Set<String>, viewModel: DuplicatesViewModel) {
+private fun GroupCard(group: DuplicateGroup, marked: Set<String>, viewModel: DuplicatesViewModel, kept: Boolean = false) {
     val kindColor = when (group.kind) {
         DuplicateKind.EXACT -> Prism.Orange
         DuplicateKind.LOOK_ALIKE -> Prism.Cobalt
@@ -199,15 +222,24 @@ private fun GroupCard(group: DuplicateGroup, marked: Set<String>, viewModel: Dup
             Text(group.best.name, style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Paper, maxLines = 1, modifier = Modifier.weight(1f))
             Text("${group.files.size} COPIES", style = PrismType.label, color = Prism.Muted)
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (kept) "Suggest again" else "Keep all",
+            style = PrismType.button,
+            color = Prism.Mint,
+            modifier = Modifier.clip(CircleShape).background(Prism.SurfaceHigh)
+                .clickable(role = Role.Button) { if (kept) viewModel.suggestAgain(group) else viewModel.keepAll(group) }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
         Spacer(Modifier.height(10.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            group.files.forEach { file -> CopyTile(file, isBest = file.id == group.best.id, isMarked = file.id in marked, viewModel) }
+            group.files.forEach { file -> CopyTile(file, isBest = file.id == group.best.id, isMarked = !kept && file.id in marked, viewModel, enabled = !kept) }
         }
     }
 }
 
 @Composable
-private fun CopyTile(file: VaultFile, isBest: Boolean, isMarked: Boolean, viewModel: DuplicatesViewModel) {
+private fun CopyTile(file: VaultFile, isBest: Boolean, isMarked: Boolean, viewModel: DuplicatesViewModel, enabled: Boolean = true) {
     val ring = when {
         isMarked -> Prism.Orange
         isBest -> Prism.Mint
@@ -215,7 +247,7 @@ private fun CopyTile(file: VaultFile, isBest: Boolean, isMarked: Boolean, viewMo
     }
     Column(
         Modifier.width(96.dp)
-            .toggleable(value = isMarked, role = Role.Checkbox) { viewModel.toggle(file) }
+            .toggleable(value = isMarked, enabled = enabled, role = Role.Checkbox) { viewModel.toggle(file) }
             .semantics { contentDescription = "${file.name}, ${formatBytes(file.sizeBytes)}${if (isBest) ", best copy" else ""}${if (isMarked) ", marked to shred" else ", kept"}" },
     ) {
         Box(Modifier.size(96.dp).clip(RoundedCornerShape(14.dp)).border(2.5.dp, ring, RoundedCornerShape(14.dp))) {

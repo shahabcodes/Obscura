@@ -14,6 +14,9 @@ enum class DuplicateKind(val label: String) {
 data class DuplicateGroup(val kind: DuplicateKind, val files: List<VaultFile>, val best: VaultFile) {
     val extras: List<VaultFile> get() = files.filter { it.id != best.id }
     val reclaimableBytes: Long get() = extras.sumOf { it.sizeBytes }
+
+    /** Names this exact set of files, for remembering that the user kept them all. */
+    val key: String get() = files.map { it.id }.sorted().joinToString(",")
 }
 
 /**
@@ -205,6 +208,21 @@ object DuplicateLogic {
         }
         return groups.sortedByDescending { it.reclaimableBytes }
     }
+
+    /**
+     * The copies to suggest shredding: each set's extras, except a file that is the copy kept in
+     * another set. A photo can be the original of two exact copies and also the smaller of two
+     * look-alikes; marking it there would leave the exact set with nothing kept.
+     */
+    fun suggestedToShred(groups: List<DuplicateGroup>, kept: List<DuplicateGroup> = emptyList()): Set<String> {
+        // Nothing from a set the user chose to keep whole, either, even if it's also in another set.
+        val protected = groups.map { it.best.id }.toSet() + kept.flatMap { g -> g.files.map { it.id } }
+        return groups.flatMap { g -> g.extras.map { it.id } }.filter { it !in protected }.toSet()
+    }
+
+    /** Sets where every copy is marked: shredding would leave none of that picture. */
+    fun setsLosingEveryCopy(groups: List<DuplicateGroup>, marked: Set<String>): Int =
+        groups.count { g -> g.files.all { it.id in marked } }
 
     /** Highest resolution wins, then the larger (less compressed) file, then the earliest. Videos too. */
     fun bestPhoto(list: List<VaultFile>): VaultFile = list.maxWith(

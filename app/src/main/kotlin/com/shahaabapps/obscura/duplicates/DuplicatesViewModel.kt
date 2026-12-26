@@ -120,8 +120,23 @@ object DuplicateScanner {
 sealed interface DuplicatesUi {
     /** [videos]: comparing possible video copies, after every photo and video is fingerprinted. */
     data class Scanning(val done: Int, val total: Int, val videos: Boolean = false) : DuplicatesUi
-    data class Results(val groups: List<DuplicateGroup>, val marked: Set<String>, val filter: DuplicateKind?) : DuplicatesUi {
-        val visible get() = if (filter == null) groups else groups.filter { it.kind == filter }
+    /**
+     * [groups] are the sets still suggested; [kept] the ones the user chose to keep whole, shown
+     * only under the Kept tab ([showKept]) and never shredded from.
+     */
+    data class Results(
+        val groups: List<DuplicateGroup>,
+        val marked: Set<String>,
+        val filter: DuplicateKind?,
+        val kept: List<DuplicateGroup> = emptyList(),
+        val showKept: Boolean = false,
+    ) : DuplicatesUi {
+        val visible get() = when {
+            showKept -> kept
+            filter == null -> groups
+            else -> groups.filter { it.kind == filter }
+        }
+        val losingEveryCopy get() = DuplicateLogic.setsLosingEveryCopy(groups + kept, marked)
         val markedFiles get() = groups.flatMap { it.files }.distinctBy { it.id }.filter { it.id in marked }
         val markedBytes get() = markedFiles.sumOf { it.sizeBytes }
     }
@@ -154,8 +169,10 @@ class DuplicatesViewModel @Inject constructor(
                     vault,
                     onVideoProgress = { done, total -> _ui.value = DuplicatesUi.Scanning(done, total, videos = true) },
                 ) { done, total -> _ui.value = DuplicatesUi.Scanning(done, total) }
-                // Suggest shredding every copy except the best one in each group.
-                _ui.value = DuplicatesUi.Results(groups, groups.flatMap { g -> g.extras.map { it.id } }.toSet(), null)
+                val keptKeys = vault.database.keptSets().all().toSet()
+                val (kept, suggested) = groups.partition { it.key in keptKeys }
+                // Suggest shredding every copy except the best one in each set.
+                _ui.value = DuplicatesUi.Results(suggested, DuplicateLogic.suggestedToShred(suggested, kept), null, kept)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -169,7 +186,32 @@ class DuplicatesViewModel @Inject constructor(
         else it.copy(marked = if (file.id in it.marked) it.marked - file.id else it.marked + file.id)
     }
 
-    fun filter(kind: DuplicateKind?) = _ui.update { if (it is DuplicatesUi.Results) it.copy(filter = kind) else it }
+    fun filter(kind: DuplicateKind?) = _ui.update { if (it is DuplicatesUi.Results) it.copy(filter = kind, showKept = false) else it }
+
+    fun showKept() = _ui.update { if (it is DuplicatesUi.Results) it.copy(showKept = true) else it }
+
+    /** "These aren't duplicates": keep every copy, and don't suggest this set again. */
+    fun keepAll(group: DuplicateGroup) {
+        val ids = group.files.map { it.id }.toSet()
+        _ui.update {
+            if (it !is DuplicatesUi.Results) it
+            else it.copy(groups = it.groups - group, kept = it.kept + group, marked = it.marked - ids)
+        }
+        viewModelScope.launch {
+            runCatching { session.openVault?.database?.keptSets()?.keep(com.shahaabapps.obscura.vault.KeptSet(group.key)) }
+        }
+    }
+
+    /** Undo [keepAll]: the set is suggested again, nothing marked until the user marks it. */
+    fun suggestAgain(group: DuplicateGroup) {
+        _ui.update {
+            if (it !is DuplicatesUi.Results) it
+            else it.copy(groups = it.groups + group, kept = it.kept - group, showKept = it.kept.size > 1 && it.showKept)
+        }
+        viewModelScope.launch {
+            runCatching { session.openVault?.database?.keptSets()?.forget(group.key) }
+        }
+    }
 
     fun shredMarked() {
         val results = _ui.value as? DuplicatesUi.Results ?: return

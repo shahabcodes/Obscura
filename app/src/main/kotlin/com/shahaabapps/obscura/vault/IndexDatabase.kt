@@ -54,6 +54,26 @@ data class VaultFile(
 }
 
 /**
+ * A set of files Duplicates showed together that the user chose to keep, all of them: "these
+ * aren't duplicates". [key] is the set's file ids, sorted and joined, so the same set isn't
+ * suggested again, while a new copy joining it brings it back. Lives only in the encrypted index.
+ */
+@Entity(tableName = "kept_sets")
+data class KeptSet(@PrimaryKey val key: String)
+
+@Dao
+interface KeptSetDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun keep(set: KeptSet)
+
+    @Query("DELETE FROM kept_sets WHERE `key` = :key")
+    suspend fun forget(key: String)
+
+    @Query("SELECT `key` FROM kept_sets")
+    suspend fun all(): List<String>
+}
+
+/**
  * What a photo or video looks like to the on-device image model, for finding similar ones.
  * [vector] is a version byte followed by the model's output, normalised and stored as signed
  * bytes; a lone version byte means the file was tried and has nothing to compare (a damaged
@@ -291,15 +311,16 @@ fun likePattern(query: String): String =
     "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 @Database(
-    entities = [VaultFile::class, Album::class, FileEmbedding::class, ClipEmbedding::class],
-    version = 7,
+    entities = [VaultFile::class, Album::class, FileEmbedding::class, ClipEmbedding::class, KeptSet::class],
+    version = 8,
     exportSchema = true,
-    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6), androidx.room.AutoMigration(from = 6, to = 7)],
+    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6), androidx.room.AutoMigration(from = 6, to = 7), androidx.room.AutoMigration(from = 7, to = 8)],
 )
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun files(): FileDao
     abstract fun albums(): AlbumDao
     abstract fun embeddings(): EmbeddingDao
+    abstract fun keptSets(): KeptSetDao
 
     companion object {
         init {

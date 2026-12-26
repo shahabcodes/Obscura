@@ -8,6 +8,19 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-26
+
+### Added
+- **Keep all, for sets that aren't really duplicates.** Each set in Duplicates has a Keep all button: every copy is kept, and that set isn't suggested again. Sets you kept are under a new Kept tab, where Suggest again undoes it. Nothing in a kept set is marked from any other set either. If a new copy of the same picture turns up later, the set is suggested again. A line under the total explains that tapping a copy keeps or marks it.
+
+### Fixed
+- **Duplicates could mark every copy of a picture.** A photo can be in two sets: the copy kept of two exact copies, and the smaller of two look-alikes. The look-alike set marked it, so both exact copies were marked and the exact set showed nothing kept. The copy kept in any set is no longer marked from another. If you mark every copy in a set yourself, Shred now warns that nothing of it will be left.
+
+### Tests
+- A photo kept in its exact-copy set isn't marked from a look-alike set; marking it too is counted as a set losing every copy.
+- Nothing from a set you kept is marked from another set on a later visit.
+- Keep all leaves nothing in that set marked, is remembered on the next visit, and Suggest again undoes it there too.
+
 ## [0.21.2] - 2026-12-26
 
 ### Fixed

@@ -166,4 +166,38 @@ class DuplicateLogicTest {
         val exact = video("exact", h, 10_000).copy(sha256 = "a")
         assertEquals(setOf("a", "b"), DuplicateLogic.videoCandidates(listOf(a, b, far, longer, exact)).map { it.id }.toSet())
     }
+
+    @Test
+    fun aFileKeptInOneSetIsNeverSuggestedForShreddingFromAnother() {
+        // a and b are exact copies (a kept, sealed first); a and c look alike, and c is sharper.
+        val h = 0L
+        val a = photo("a", sha = "x", phash = h, sealed = 1, w = 100, h = 100)
+        val b = photo("b", sha = "x", phash = h, sealed = 2, w = 100, h = 100)
+        val c = photo("c", sha = "y", phash = h xor 0b11, w = 400, h = 400)
+        val groups = DuplicateLogic.find(listOf(a, b, c))
+        val marked = DuplicateLogic.suggestedToShred(groups)
+        assertTrue("b, the second exact copy, is suggested", "b" in marked)
+        assertTrue("a is the copy kept of the exact pair, so not suggested", "a" !in marked)
+        assertEquals("no set loses every copy", 0, DuplicateLogic.setsLosingEveryCopy(groups, marked))
+        assertEquals("marking a too would empty the exact set", 1, DuplicateLogic.setsLosingEveryCopy(groups, marked + "a"))
+    }
+
+    @Test
+    fun aSetIsNamedByItsFilesInAnyOrder() {
+        val a = photo("a", phash = 0)
+        val b = photo("b", phash = 0)
+        assertEquals(DuplicateGroup(DuplicateKind.LOOK_ALIKE, listOf(a, b), a).key, DuplicateGroup(DuplicateKind.LOOK_ALIKE, listOf(b, a), b).key)
+    }
+
+    @Test
+    fun nothingFromAKeptSetIsMarkedFromAnotherSet() {
+        // The user kept the exact pair {a, b}; a is also the smaller of the look-alikes {a, c}.
+        val h = 0L
+        val a = photo("a", sha = "x", phash = h, sealed = 1, w = 100, h = 100)
+        val b = photo("b", sha = "x", phash = h, sealed = 2, w = 100, h = 100)
+        val c = photo("c", sha = "y", phash = h xor 0b11, w = 400, h = 400)
+        val (kept, suggested) = DuplicateLogic.find(listOf(a, b, c)).partition { it.kind == DuplicateKind.EXACT }
+        val marked = DuplicateLogic.suggestedToShred(suggested, kept)
+        assertTrue("a belongs to a set the user kept whole", "a" !in marked)
+    }
 }
