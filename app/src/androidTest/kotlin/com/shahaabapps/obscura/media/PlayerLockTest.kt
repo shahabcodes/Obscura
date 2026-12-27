@@ -44,8 +44,8 @@ class PlayerLockTest {
     @After
     fun tearDown() = fixture.wipe()
 
-    @Test
-    fun lockingStopsThePlayerWithoutAFrameBeingDrawn() {
+    /** A player from [rememberVaultPlayer], playing a sealed clip. */
+    private fun playing(): ExoPlayer {
         val clip = fixture.encodeMp4(6, "clip.mp4")
         val file = runBlocking {
             session.openVault!!.files.put(clip.inputStream(), IncomingFile("clip.mp4", "video/mp4", 1_700_000_000_000, width = 320, height = 240, durationMs = 6_000))
@@ -63,18 +63,19 @@ class PlayerLockTest {
             player.play()
         }
         val ready = System.currentTimeMillis() + 10_000
-        var playing = false
-        while (!playing && System.currentTimeMillis() < ready) {
-            instrumentation.runOnMainSync { playing = player.isPlaying }
+        var isPlaying = false
+        while (!isPlaying && System.currentTimeMillis() < ready) {
+            instrumentation.runOnMainSync { isPlaying = player.isPlaying }
             Thread.sleep(50)
         }
-        assertTrue("the clip plays", playing)
-
+        assertTrue("the clip plays", isPlaying)
         // No more frames from here on, as with the screen off.
         compose.mainClock.autoAdvance = false
-        instrumentation.runOnMainSync { session.lock() }
-        Thread.sleep(1_000)
+        return player
+    }
 
+    private fun assertLetGo(player: ExoPlayer) {
+        Thread.sleep(1_000)
         var state = 0
         var count = -1
         var wants = true
@@ -86,5 +87,21 @@ class PlayerLockTest {
         assertEquals("stopped", Player.STATE_IDLE, state)
         assertEquals("nothing from the vault left queued", 0, count)
         assertFalse(wants)
+    }
+
+    @Test
+    fun lockingStopsThePlayerWithoutAFrameBeingDrawn() {
+        val player = playing()
+        // From a background thread, as a failed unlock's wipe or a vault switch does.
+        session.lock()
+        assertLetGo(player)
+    }
+
+    @Test
+    fun theLockScreenCoveringWorkInProgressStopsThePlayerToo() {
+        val player = playing()
+        // An import or scan keeps the vault open, so auto-lock covers it instead of locking.
+        session.cover()
+        assertLetGo(player)
     }
 }

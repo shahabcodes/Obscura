@@ -61,10 +61,16 @@ object TextSearchLogic {
         }
 
         /** Best first, only those close enough to the best; ties keep a stable order by id. */
-        fun results(): List<SimilarLogic.Scored> {
-            val sorted = best.sortedWith(compareByDescending<SimilarLogic.Scored> { it.score }.thenBy { it.id })
-            val top = sorted.firstOrNull()?.score ?: return emptyList()
-            return sorted.takeWhile { it.score >= top - WINDOW }
-        }
+        fun results(): List<SimilarLogic.Scored> = window(all())
+
+        /** Every match kept, best first, before [window] narrows them to those near the best. */
+        fun all(): List<SimilarLogic.Scored> =
+            best.sortedWith(compareByDescending<SimilarLogic.Scored> { it.score }.thenBy { it.id })
+    }
+
+    /** Those of [sorted] (best first) close enough to the best one. */
+    fun window(sorted: List<SimilarLogic.Scored>): List<SimilarLogic.Scored> {
+        val top = sorted.firstOrNull()?.score ?: return emptyList()
+        return sorted.takeWhile { it.score >= top - WINDOW }
     }
 }

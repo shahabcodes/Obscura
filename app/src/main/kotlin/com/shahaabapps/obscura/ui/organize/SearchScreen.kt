@@ -77,6 +77,9 @@ fun SearchScreen(
     val context = LocalContext.current
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(query) { photos.query.value = query }
+    LaunchedEffect(kind) { photos.kinds.value = kind.kinds }
+    val order by photos.order.collectAsStateWithLifecycle()
+    val top by photos.top.collectAsStateWithLifecycle()
     // The first search typed reads any photos the model hasn't seen yet, in the background.
     val typing = query.trim().length >= PhotoSearchViewModel.MIN_LENGTH
     LaunchedEffect(typing) {
@@ -131,6 +134,7 @@ fun SearchScreen(
             else -> LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
                 if (pictures && typing) {
                     item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, query, photos) }
+                    item(key = "looks-options") { LooksOptions(order, top, photos) }
                     items(shownLooks.chunked(4), key = { row -> "looks-" + row.first().id }) { row ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             row.forEach { file ->
@@ -210,6 +214,36 @@ private fun LooksHeader(looks: PhotoMatches, count: Int, scan: SimilarIndexer.Pr
             }
         }
     }
+}
+
+/** Best match or best looking first, and how many to show. */
+@Composable
+private fun LooksOptions(order: com.shahaabapps.obscura.similar.LookLogic.Order, top: Int?, photos: PhotoSearchViewModel) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        com.shahaabapps.obscura.similar.LookLogic.Order.entries.forEach { o ->
+            OptionChip(o.label, on = o == order) { photos.order.value = o }
+        }
+        Spacer(Modifier.width(6.dp))
+        com.shahaabapps.obscura.similar.LookLogic.TOPS.forEach { n ->
+            OptionChip(n?.let { "Top $it" } ?: "All", on = n == top) { photos.top.value = n }
+        }
+    }
+}
+
+@Composable
+private fun OptionChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        style = PrismType.label,
+        color = if (on) Prism.Ink else Prism.Paper,
+        modifier = Modifier.clip(CircleShape).background(if (on) Prism.Sun else Prism.Surface)
+            .selectable(selected = on, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    )
 }
 
 private fun badgeFor(file: VaultFile): String? = when (file.kind) {

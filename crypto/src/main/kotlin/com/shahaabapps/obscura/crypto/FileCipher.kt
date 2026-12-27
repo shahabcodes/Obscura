@@ -44,7 +44,12 @@ class FileCipher internal constructor(private val keys: VaultKeys) {
 
     private fun streamingAead(wrappedKey: ByteArray, fileId: String): StreamingAead {
         val fileKey = KeyWrap.unwrap(keys.master(), wrappedKey, fileKeyAad(fileId))
-        return AesGcmHkdfStreaming(fileKey, "HmacSha256", FILE_KEY_SIZE, SEGMENT_SIZE, 0)
+        // Tink keeps its own copy; this one is wiped rather than left for the garbage collector.
+        return try {
+            AesGcmHkdfStreaming(fileKey, "HmacSha256", FILE_KEY_SIZE, SEGMENT_SIZE, 0)
+        } finally {
+            fileKey.wipe()
+        }
     }
 
     private fun fileKeyAad(fileId: String) = Vault.aad("obscura/file-key/v1:$fileId", keys.vaultId)

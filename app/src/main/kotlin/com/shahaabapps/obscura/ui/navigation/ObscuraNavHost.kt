@@ -75,6 +75,7 @@ object Routes {
     const val DOCUMENT = "document"
     const val ALBUM = "album"
     const val DUPLICATES = "duplicates"
+    const val SPLIT = "split"
     const val VIDEOS = "videos"
     const val GIFS = "gifs"
     const val AUDIO = "audio"
@@ -222,6 +223,13 @@ fun ObscuraNavHost(
                     onReel = { id -> navController.navigate("${Routes.REEL}/$id") },
                     onImport = { navController.navigateToTab(Routes.IMPORT) },
                     onDuplicates = { navController.navigate(Routes.DUPLICATES) },
+                    onSplit = { ids -> navController.navigate(Routes.SPLIT + Lineup.query(Lineup.put(ids))) },
+                )
+            }
+            composable("${Routes.SPLIT}?in={in}", arguments = listOf(lineupArgument())) { entry ->
+                com.shahaabapps.obscura.media.SplitScreen(
+                    ids = heldLineup(entry).orEmpty(),
+                    onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
                 )
             }
             composable(Routes.DUPLICATES) { DuplicatesScreen(onBack = { navController.popBackStack() }) }

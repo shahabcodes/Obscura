@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -55,11 +56,15 @@ fun rememberVaultPlayer(factory: DataSource.Factory): ExoPlayer {
         // The moment the vault locks, let go of everything it opened: decoders, decoded frames,
         // and the open sealed file with its key. Not left to the screen going away, which waits
         // for a frame to be drawn, and a phone with its screen off draws none until it wakes.
+        // Covered counts as locked: the lock screen is up while an import or scan keeps the vault
+        // open underneath. So does a different vault being open: a lock and an unlock in quick
+        // succession can reach here as one change.
+        val opened = session.openVault
         val watch = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         watch.launch {
-            session.state.collect { state ->
-                if (state !is VaultState.Unlocked) stopForLock(player)
-            }
+            combine(session.state, session.covered) { state, covered ->
+                covered || (state as? VaultState.Unlocked)?.vault !== opened || opened == null
+            }.collect { gone -> if (gone) stopForLock(player) }
         }
         onDispose {
             watch.cancel()

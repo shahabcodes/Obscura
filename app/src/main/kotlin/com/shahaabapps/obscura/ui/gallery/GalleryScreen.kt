@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -108,6 +109,7 @@ fun GalleryScreen(
     onReel: (String) -> Unit,
     onImport: () -> Unit,
     onDuplicates: () -> Unit,
+    onSplit: (List<String>) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -317,6 +319,12 @@ fun GalleryScreen(
                 onAlbum = { pickingAlbum = true },
                 onFavourite = viewModel::favoriteSelected,
                 onShred = { confirm = BulkAction.SHRED },
+                canSplit = com.shahaabapps.obscura.media.SplitLogic.canShow(viewModel.selectedFiles().map { it.kind }),
+                onSplit = {
+                    val ids = viewModel.selectedFiles().map { it.id }
+                    viewModel.endSelecting()
+                    onSplit(ids)
+                },
             )
         }
     }
@@ -696,6 +704,8 @@ private fun SelectionActions(
     onAlbum: () -> Unit,
     onFavourite: () -> Unit,
     onShred: () -> Unit,
+    canSplit: Boolean = false,
+    onSplit: () -> Unit = {},
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).prismBlock(Prism.Paper, 30).padding(horizontal = 6.dp, vertical = 6.dp),
@@ -705,6 +715,7 @@ private fun SelectionActions(
         ActionButton(Icons.Outlined.Download, "Save copy", enabled, onExport)
         ActionButton(Icons.Outlined.CreateNewFolder, "Album", enabled, onAlbum)
         ActionButton(if (allFavourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (allFavourite) "Unfavourite" else "Favourite", enabled, onFavourite)
+        ActionButton(Icons.Outlined.GridView, "Split", enabled && canSplit, onSplit)
         ActionButton(Icons.Outlined.DeleteForever, "Shred", enabled, onShred, tint = Prism.Orange)
     }
 }

@@ -8,6 +8,35 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-27
+
+### Added
+- **Search by what's in a picture, best looking first.** Under *In your photos*, choose **Best match** (as before) or **Best looking**. Best looking still only shows pictures that match what you typed, then puts the clearest ones first. It weighs four things:
+  - what the on-device search model makes of each picture when asked about "a sharp, well lit, high quality photo" against "a blurry, dark, low quality photo";
+  - how sharp it is, so blurred and shaken shots drop down;
+  - how well exposed it is, so very dark or washed-out shots drop down;
+  - its resolution.
+
+  It judges technical quality, not taste. Everything is worked out on the phone from what search has already read, with no new model and nothing downloaded.
+- **Top 10, 20, 30 or All.** Choose how many matches to show. The Photos and Videos tabs now apply before the count, so Videos with Top 10 shows ten videos.
+- **Split view: up to four photos and videos at once.** Select two to four photos, GIFs or videos in the gallery and tap **Split**.
+  - Drag the lines between them to give any one more room or less.
+  - Double-tap one to make it the main one; double-tap it again to even them out.
+  - Switch between side by side and top and bottom.
+  - Videos play together and loop, with one play/pause for all. Sound comes from one video at a time: tap the speaker on another to hear it instead.
+  - Pinch to zoom inside a photo or video.
+  - If the phone can't play every video at once (four 4K videos can be too many), the one it can't play shows its still picture and says so.
+  - Everything stays out of screenshots and recordings, and stops the moment the vault locks.
+
+### Fixed
+- **Players also stop when the lock screen covers work in progress.** While an import or scan is running, auto-lock puts the lock screen up but keeps the vault open underneath so the work can finish. Players now treat that as locked too, and stop the same way. A player also stops if a different vault is opened than the one it was playing from.
+- **Each file's key is wiped from memory as soon as it's been handed to the decryptor,** instead of being left for the garbage collector.
+
+### Tests
+- A playing video lets go of the vault when the lock screen covers it, and when the vault is locked from a background thread.
+- Best looking: sharp pictures score above the same picture blurred; mid-tone exposure above dark and washed out; the sharp, well-lit, high-resolution copy comes first even when a blurry one matches the word slightly better; an unknown signal is left out rather than counted as the worst; Top N cuts the list.
+- Split view: two videos and two photos all show, the videos play, sound switches, dragging a line widens one side, a double-tap makes a photo the main one, pause and the layout toggle work, and close closes it. The layout rules: every item can be made the biggest, the screen is always fully shared, and a line can't squeeze a pane away.
+
 ## [0.22.1] - 2026-12-27
 
 ### Fixed
