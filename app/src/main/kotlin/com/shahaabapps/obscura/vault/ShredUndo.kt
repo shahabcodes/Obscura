@@ -14,14 +14,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Shredding with a few seconds to change your mind.
  *
- * The files leave the index at once, so no screen, export or backup lists them, but their keys
- * and contents are only destroyed [WINDOW_MS] later. Locking ends the wait early: while files are
+ * The files leave the lists at once, so no screen or export has them, but their keys and contents
+ * are only destroyed [WINDOW_MS] later. A backup copies the index and contents as they are on
+ * disk, so it has them destroyed first ([settled]). Locking ends the wait early: while files are
  * waiting the vault is held open behind the lock screen just long enough to destroy them. A lock
  * that can't wait (panic lock) or the app being killed leaves them set aside in the encrypted
  * index, and the next unlock destroys them before anything else can bring them back.
@@ -36,6 +38,9 @@ class ShredUndo @Inject constructor(
 
     private class Batch(val id: Long, val vault: OpenVault) {
         var timer: Job? = null
+
+        /** What this shred asked for: undoing it brings back these and nothing else. */
+        val ids = mutableListOf<String>()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -44,6 +49,9 @@ class ShredUndo @Inject constructor(
     private val turn = Mutex()
     private var batch: Batch? = null
     private var lastId = 0L
+
+    /** Shreds asked for and not yet destroyed or undone, [pending] or not: each holds the vault. */
+    private val outstanding = AtomicInteger()
 
     /** The vault already cleared of anything set aside before it was opened. */
     private var cleared: OpenVault? = null
@@ -75,6 +83,7 @@ class ShredUndo @Inject constructor(
         val vault = session.openVault ?: return 0
         if (files.isEmpty()) return 0
         // In place before anything runs, and given back by [finish] or [undo].
+        outstanding.incrementAndGet()
         autoLock.hold()
         // In the app's own scope: the screen that asked may be closed by the shred itself.
         return scope.async {
@@ -86,7 +95,9 @@ class ShredUndo @Inject constructor(
                 var taken = 0
                 try {
                     for (chunk in files.chunked(Shredder.BATCH)) {
-                        val moved = vault.whileOpen { vault.database.shredding().setAside(chunk.map { it.id }) } ?: break
+                        val ids = chunk.map { it.id }
+                        val moved = vault.whileOpen { vault.database.shredding().setAside(ids) } ?: break
+                        mine.ids += ids
                         taken += moved
                         runCatching { onProgress(taken) }
                     }
@@ -100,16 +111,21 @@ class ShredUndo @Inject constructor(
                 if (taken == 0 || session.covered.value || session.openVault !== vault) {
                     finish(mine)
                 } else {
-                    _pending.value = Pending(mine.id, taken)
-                    mine.timer = scope.launch {
-                        delay(windowMs)
-                        // On its own, so that finishing doesn't cancel the job it runs in.
-                        scope.launch { turn.withLock { if (batch === mine) finish(mine) } }
-                    }
+                    offer(mine, taken)
                 }
                 taken
             }
         }.await()
+    }
+
+    /** Lets [mine] be undone until the time runs out. Call holding [turn]. */
+    private fun offer(mine: Batch, count: Int) {
+        _pending.value = Pending(mine.id, count)
+        mine.timer = scope.launch {
+            delay(windowMs)
+            // On its own, so that finishing doesn't cancel the job it runs in.
+            scope.launch { turn.withLock { if (batch === mine) finish(mine) } }
+        }
     }
 
     /** Puts everything from the last shred back where it was. */
@@ -119,28 +135,46 @@ class ShredUndo @Inject constructor(
                 val mine = batch?.takeIf { it.id == id } ?: return@withLock
                 // Asked for too late: the lock screen is up, and what's under it is being destroyed.
                 if (session.covered.value) return@withLock
+                val count = _pending.value?.count ?: return@withLock
                 mine.timer?.cancel()
                 _pending.value = null
-                try {
+                val back = runCatching {
                     mine.vault.whileOpen {
                         val db = mine.vault.database
                         // All of it or none of it.
                         db.withTransaction {
-                            while (true) {
-                                val rows = db.shredding().next(Shredder.BATCH)
-                                if (rows.isEmpty()) break
-                                db.shredding().putBack(rows)
+                            mine.ids.chunked(Shredder.BATCH).forEach { ids ->
+                                val rows = db.shredding().byIds(ids)
+                                if (rows.isNotEmpty()) db.shredding().putBack(rows)
                             }
                         }
+                        true
                     }
-                } catch (_: Exception) {
-                    // Locked part way: still set aside, and the next unlock destroys them.
-                } finally {
-                    batch = null
-                    autoLock.release()
+                }.getOrNull() == true
+                when {
+                    back -> {
+                        batch = null
+                        letGo()
+                    }
+                    // It failed with the vault still open (a full disk, say): offer it again
+                    // rather than take the bar away as if the files were back.
+                    session.openVault === mine.vault && !session.covered.value -> offer(mine, count)
+                    // Locked part way: still set aside, so destroyed now or at the next unlock.
+                    else -> finish(mine)
                 }
             }
         }
+    }
+
+    /**
+     * Destroys anything waiting, then runs [block] before another shred can begin. For a backup:
+     * it must not carry off files the user has shredded, or the keys to them. Throws if they
+     * can't be destroyed.
+     */
+    suspend fun <T> settled(vault: OpenVault, block: () -> T): T = turn.withLock {
+        batch?.let { finish(it) }
+        destroySetAside(vault)
+        block()
     }
 
     /**
@@ -148,16 +182,17 @@ class ShredUndo @Inject constructor(
      * nothing the user shredded outlives the lock.
      */
     fun lockNow() {
-        if (_pending.value == null) {
+        val vault = session.openVault
+        // Not [pending], which is empty while files are still being taken or destroyed.
+        if (vault == null || outstanding.get() == 0) {
             session.lock()
             return
         }
-        val vault = session.openVault
         session.cover()
         scope.launch {
             turn.withLock { batch?.let { finish(it) } }
             // Unless it locked and was opened again meanwhile, or the user unlocked the cover.
-            if (session.openVault === vault && session.covered.value) session.lock()
+            session.lockCovered(vault)
         }
     }
 
@@ -169,17 +204,22 @@ class ShredUndo @Inject constructor(
         try {
             destroySetAside(mine.vault)
         } catch (_: Exception) {
-            // Locked part way through: the next unlock finishes it.
+            // Locked part way through, or it failed: the next shred or unlock finishes it.
+            cleared = null
         } finally {
-            autoLock.release()
+            letGo()
         }
+    }
+
+    private fun letGo() {
+        outstanding.decrementAndGet()
+        autoLock.release()
     }
 
     /** Destroys what a panic lock, or the app being killed, left set aside. Once per unlock. */
     private suspend fun clearLeftovers(vault: OpenVault) {
         if (cleared === vault) return
-        cleared = vault
-        runCatching { destroySetAside(vault) }
+        if (runCatching { destroySetAside(vault) }.isSuccess) cleared = vault
     }
 
     private suspend fun destroySetAside(vault: OpenVault) {

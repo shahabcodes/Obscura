@@ -93,6 +93,24 @@ class BackupRestoreTest {
         vault.database.files().all().associate { f -> f.name to vault.files.open(f).use { it.readBytes() } }
     }
 
+    /** A backup taken in the ten seconds to undo must not carry off what was shredded. */
+    @Test
+    fun aBackupNeverHoldsAFileJustShredded() {
+        fillVault()
+        val vault = session.openVault!!
+        val blue = runBlocking { vault.database.files().all().single { it.name == "blue.jpg" } }
+        runBlocking { entry.shredUndo().shred(listOf(blue)) }
+        assertNotNull("still undoable", entry.shredUndo().pending.value)
+
+        assertTrue(backups.backup(FileBackupDir(drive), startService = false))
+        val outcome = await() as BackupOutcome.BackedUp
+        assertTrue(outcome.verify.ok)
+        assertEquals("2 blobs + 1 thumbnail", 3, outcome.result.copied)
+        assertEquals("its key is gone from the index that was copied", 0, runBlocking { vault.database.shredding().count() })
+        assertEquals(null, entry.shredUndo().pending.value)
+        assertFalse(File(drive, BackupEngine.FOLDER).walkTopDown().any { it.name.contains(blue.id) })
+    }
+
     @Test
     fun backupDestroyRestoreUnlock() {
         val original = fillVault()

@@ -163,6 +163,10 @@ abstract class ShreddingDao {
         return rows.size
     }
 
+    /** Those of [ids] that are set aside. */
+    @Query("SELECT * FROM shredding WHERE id IN (:ids)")
+    abstract suspend fun byIds(ids: List<String>): List<ShreddingFile>
+
     /** Puts files set aside back where they were. */
     @androidx.room.Transaction
     open suspend fun putBack(rows: List<ShreddingFile>) {

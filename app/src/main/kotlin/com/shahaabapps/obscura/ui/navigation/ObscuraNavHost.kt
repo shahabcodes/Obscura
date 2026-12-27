@@ -135,6 +135,9 @@ fun ObscuraNavHost(
     val visible by navController.visibleEntries.collectAsStateWithLifecycle()
     val window = androidx.compose.ui.platform.LocalView.current.rootView
     val openBefore = remember { booleanArrayOf(false) }
+    // The Undo bar says how many files were shredded, and is over Home too: closed while it shows.
+    val shredding by undo.pending.collectAsStateWithLifecycle()
+    val undoShowing = shredding != null
     // Read here, not only in the effect, so that a change in what is showing runs it again.
     val collected = visible
     androidx.compose.runtime.SideEffect {
@@ -142,7 +145,7 @@ fun ObscuraNavHost(
             // The live list as well as the collected one, which can lag a frame behind NavHost.
             val live = navController.visibleEntries.value
             val showing = (live + collected).filter { it.destination !is androidx.navigation.NavGraph }
-            val open = live.isNotEmpty() && showing.isNotEmpty() &&
+            val open = live.isNotEmpty() && showing.isNotEmpty() && !undoShowing &&
                 showing.all { it.destination.route in Routes.openToAccessibility }
             val wasOpen = openBefore[0]
             openBefore[0] = open
@@ -359,7 +362,6 @@ fun ObscuraNavHost(
         }
         // Over every vault screen, since a shred often closes the one it was asked for on. It
         // names no file, only how many.
-        val shredding by undo.pending.collectAsStateWithLifecycle()
         if (vaultState is VaultState.Unlocked && !covered && current != null && current !in Routes.lockedSafe) {
             shredding?.let { pending ->
                 com.shahaabapps.obscura.ui.components.UndoBar(

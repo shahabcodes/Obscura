@@ -9,6 +9,7 @@ import com.shahaabapps.obscura.crypto.CorruptVaultException
 import com.shahaabapps.obscura.importer.ImportManager
 import com.shahaabapps.obscura.ui.screens.formatBytes
 import com.shahaabapps.obscura.vault.AutoLock
+import com.shahaabapps.obscura.vault.ShredUndo
 import com.shahaabapps.obscura.vault.VaultSession
 import com.shahaabapps.obscura.vault.VaultStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 enum class BackupJob { BACKUP, RESTORE }
 
@@ -57,6 +59,7 @@ class BackupManager @Inject constructor(
     private val store: VaultStore,
     private val autoLock: AutoLock,
     private val importManager: ImportManager,
+    private val shredUndo: ShredUndo,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = context.getSharedPreferences("obscura.backup", Context.MODE_PRIVATE)
@@ -113,7 +116,9 @@ class BackupManager @Inject constructor(
                 if (!replaceOtherVault && engine.holdsOtherVault(destination)) {
                     BackupOutcome.OtherVaultThere
                 } else {
-                    val result = engine.backup(destination, checkpoint = { checkpoint(vault) }) { p -> _state.update { it.copy(progress = p) } }
+                    // Files still waiting to be shredded are destroyed first, not copied out.
+                    val ready = { runBlocking { shredUndo.settled(vault) { checkpoint(vault) } } }
+                    val result = engine.backup(destination, checkpoint = ready) { p -> _state.update { it.copy(progress = p) } }
                     _state.update { it.copy(progress = it.progress.copy(phase = "Checking the backup")) }
                     val verify = engine.verify(destination)
                     if (verify.ok) prefs.edit().putLong(keyPrefix + "lastAt", System.currentTimeMillis()).apply()

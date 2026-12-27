@@ -455,12 +455,25 @@ class VaultSession @Inject constructor(
     }
 
     /** Wipes keys from memory and closes the index. Safe to call at any time. */
-    fun lock() {
-        val vault = openVault ?: return
-        _state.value = VaultState.Locked
-        _covered.value = false
-        vault.close()
+    fun lock() = lockIf { true }
+
+    /** Locks [vault] if it is still the open one and the lock screen still covers it. */
+    internal fun lockCovered(vault: OpenVault) = lockIf { it === vault && _covered.value }
+
+    private fun lockIf(test: (OpenVault) -> Boolean) {
+        // Checked and changed as one step, so a vault opened meanwhile is never marked locked
+        // with its keys still in memory.
+        val vault = synchronized(changing) {
+            openVault?.takeIf(test)?.also {
+                _state.value = VaultState.Locked
+                _covered.value = false
+            }
+        }
+        vault?.close()
     }
+
+    /** Held for the moment the open vault changes. */
+    private val changing = Any()
 
     /**
      * Locks, then re-reads whether a vault exists on disk. Needed after the vault folder is
@@ -578,6 +591,7 @@ class VaultSession @Inject constructor(
         }
         target.clearTemp()
         val files = FileStore(target, keys.fileCipher, database.files())
-        _state.value = VaultState.Unlocked(OpenVault(keys, database, files, ThumbnailStore(target, keys.fileCipher, files), dbKey, target, isDecoy))
+        val opened = VaultState.Unlocked(OpenVault(keys, database, files, ThumbnailStore(target, keys.fileCipher, files), dbKey, target, isDecoy))
+        synchronized(changing) { _state.value = opened }
     }
 }

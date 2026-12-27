@@ -87,8 +87,11 @@ class FileSelectionViewModel @Inject constructor(
     fun favourite(files: List<VaultFile>) {
         val favorite = !files.all { it.favorite }
         viewModelScope.launch {
-            val dao = session.openVault?.database?.files() ?: return@launch
-            files.map { it.id }.chunked(BULK_CHUNK).forEach { dao.setFavoriteAll(it, favorite) }
+            val vault = session.openVault ?: return@launch
+            // Stops quietly if the vault locks part way.
+            files.map { it.id }.chunked(BULK_CHUNK).forEach { ids ->
+                vault.whileOpen { vault.database.files().setFavoriteAll(ids, favorite) } ?: return@launch
+            }
         }
     }
 

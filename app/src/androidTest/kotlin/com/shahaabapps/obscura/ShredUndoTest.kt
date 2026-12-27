@@ -124,6 +124,33 @@ class ShredUndoTest {
         assertNull(undo.pending.value)
     }
 
+    /** The lock button pressed while a big shred is still taking files out of the index. */
+    @Test
+    fun theLockButtonWaitsForAShredStillUnderWay() {
+        val files = seal(120)
+        var pressed = false
+        val taken = runBlocking {
+            undo.shred(files) { if (!pressed) { pressed = true; instrumentation.runOnMainSync { undo.lockNow() } } }
+        }
+        assertEquals("every file asked for", 120, taken)
+        until("locked") { session.state.value is VaultState.Locked }
+        assertEquals(0, blobs())
+    }
+
+    @Test
+    fun undoBringsBackOnlyItsOwnFiles() {
+        val files = seal(2)
+        shred(files.take(1))
+        undo.undo(undo.pending.value!!.id)
+        until("back") { rows() == 2 }
+        // Left behind by a shred that failed to finish.
+        runBlocking { vault.database.shredding().setAside(listOf(files[0].id)) }
+        shred(files.drop(1))
+        undo.undo(undo.pending.value!!.id)
+        until("the second is back") { rows() == 1 }
+        assertNotNull(runBlocking { vault.database.files().get(files[1].id) })
+    }
+
     @Test
     fun theLockScreenGoingUpDestroysThem() {
         shred(seal(3))
