@@ -23,6 +23,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -46,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -167,6 +170,8 @@ fun SecurityScreen(onBackup: () -> Unit = {}, onLicences: () -> Unit = {}, onRec
                 ) { on -> if (on) confirmWipe = true else viewModel.setWipeAfterTen(false) }
             }
         }
+
+        Section("PLAYBACK") { VolumeRow(viewModel) }
 
         if (!state.isDecoy) {
             Section("DECOY VAULT") {
@@ -511,6 +516,39 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled
             colors = SwitchDefaults.colors(checkedThumbColor = Prism.Ink, checkedTrackColor = Prism.Sun, uncheckedTrackColor = Prism.SurfaceHigh),
         )
     }
+}
+
+@Composable
+private fun VolumeRow(viewModel: SecurityViewModel) {
+    val saved by viewModel.volume.collectAsStateWithLifecycle()
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val level = dragging ?: saved
+    val percent = com.shahaabapps.obscura.media.VolumeCurve.percent(level)
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("App volume", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Paper)
+            Text(
+                if (percent == 0) "Silent: videos and audio here make no sound" else "Of the phone's media volume. The app can't play louder than the phone.",
+                style = PrismType.label,
+                color = Prism.Muted,
+            )
+        }
+        Text("$percent%", style = PrismType.body, color = Prism.Paper)
+    }
+    Slider(
+        value = level,
+        onValueChange = { dragging = it },
+        onValueChangeFinished = {
+            dragging?.let(viewModel::setVolume)
+            dragging = null
+        },
+        steps = 19,
+        colors = SliderDefaults.colors(thumbColor = Prism.Paper, activeTrackColor = Prism.Sun, inactiveTrackColor = Prism.SurfaceHigh),
+        modifier = Modifier.semantics {
+            contentDescription = "App volume"
+            stateDescription = "$percent percent"
+        },
+    )
 }
 
 @Composable

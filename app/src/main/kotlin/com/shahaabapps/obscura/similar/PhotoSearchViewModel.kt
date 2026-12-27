@@ -139,8 +139,12 @@ class PhotoSearchViewModel @Inject constructor(
      * for. Kinds are applied before the count, so "Videos, top 10" is ten videos.
      */
     private suspend fun arrange(vault: OpenVault, words: FloatArray, options: Options, prompts: Pair<FloatArray, FloatArray>?): List<VaultFile> {
-        val scored = candidates(vault, words)
-        val byId = vault.database.files().getAll(scored.map { it.id }).associateBy { it.id }
+        // Kinds are applied while matching, not after: a few videos among thousands of photos
+        // would otherwise never make the cut.
+        val allowed = options.kinds?.let { kinds -> vault.database.files().idsOfKinds(kinds.map { it.name }).toHashSet() }
+        val scored = candidates(vault, words, allowed)
+        val byId = scored.map { it.id }.chunked(com.shahaabapps.obscura.vault.BULK_CHUNK)
+            .flatMap { vault.database.files().getAll(it) }.associateBy { it.id }
         val wanted = TextSearchLogic.window(scored.filter { m -> byId[m.id]?.let { options.kinds == null || it.kind in options.kinds } == true })
         val signals = wanted.map { m ->
             val file = byId.getValue(m.id)
@@ -166,17 +170,18 @@ class PhotoSearchViewModel @Inject constructor(
     }
 
     /** Sharpness and exposure from the file's encrypted thumbnail, read once and remembered. */
-    private suspend fun pixelLook(vault: OpenVault, file: VaultFile): Pair<Float, Float>? {
-        pixelLooks[file.id]?.let { return it }
-        val bitmap = try {
-            vault.thumbnails.thumbnail(file)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        } ?: return null
+    private suspend fun pixelLook(vault: OpenVault, file: VaultFile): Pair<Float, Float>? = try {
+        pixelLooks[file.id] ?: vault.thumbnails.thumbnail(file)?.let { measure(file.id, it) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // One odd picture is judged without these, rather than failing the whole search.
+        null
+    }
+
+    private fun measure(id: String, bitmap: android.graphics.Bitmap): Pair<Float, Float> {
         val side = 128
-        val small = android.graphics.Bitmap.createScaledBitmap(bitmap, side, side * bitmap.height / bitmap.width.coerceAtLeast(1), true)
+        val small = android.graphics.Bitmap.createScaledBitmap(bitmap, side, (side * bitmap.height / bitmap.width.coerceAtLeast(1)).coerceAtLeast(1), true)
         val w = small.width
         val h = small.height
         val argb = IntArray(w * h)
@@ -186,7 +191,7 @@ class PhotoSearchViewModel @Inject constructor(
             val p = argb[i]
             ((p shr 16 and 0xFF) * 299 + (p shr 8 and 0xFF) * 587 + (p and 0xFF) * 114) / 1000
         }
-        return (LookLogic.sharpness(luma, w, h) to LookLogic.exposure(luma)).also { pixelLooks[file.id] = it }
+        return (LookLogic.sharpness(luma, w, h) to LookLogic.exposure(luma)).also { pixelLooks[id] = it }
     }
 
     /** Locking lets go of the text model too, so nothing about past searches stays loaded. */
@@ -225,7 +230,7 @@ class PhotoSearchViewModel @Inject constructor(
         }
 
         /** Every file whose picture matches [words] well enough, best first. */
-        suspend fun candidates(vault: OpenVault, words: FloatArray): List<SimilarLogic.Scored> {
+        suspend fun candidates(vault: OpenVault, words: FloatArray, allowed: Set<String>? = null): List<SimilarLogic.Scored> {
             val dao = vault.database.embeddings()
             // More than are ever shown at once, so filtering to one kind still leaves plenty.
             val picker = TextSearchLogic.Picker(words, limit = CANDIDATES)
@@ -234,7 +239,7 @@ class PhotoSearchViewModel @Inject constructor(
                 kotlin.coroutines.coroutineContext.ensureActive()
                 val page = dao.clipPageAfter(after, PAGE)
                 if (page.isEmpty()) break
-                page.forEach { picker.offer(it.id, it.vector) }
+                page.forEach { if (allowed == null || it.id in allowed) picker.offer(it.id, it.vector) }
                 after = page.last().id
             }
             return picker.all()

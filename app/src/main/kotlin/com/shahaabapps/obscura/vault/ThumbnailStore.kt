@@ -63,6 +63,9 @@ class ThumbnailStore(
             throw e
         } catch (e: Exception) {
             null
+        } catch (e: OutOfMemoryError) {
+            // Too big to show right now: no preview, rather than taking the app down.
+            null
         }
     }
 
@@ -120,8 +123,12 @@ class ThumbnailStore(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open(file).use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0) return null
+        // Halved while the side that [scaleToFit] measures stays at least [maxSide]: the short side
+        // for thumbnails, which are cropped square, the long side for everything else. A
+        // panorama shown whole is never decoded at full size.
+        val reference = if (maxSide == THUMB_SIDE) minOf(bounds.outWidth, bounds.outHeight) else maxOf(bounds.outWidth, bounds.outHeight)
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= maxSide && bounds.outHeight / (sample * 2) >= maxSide) sample *= 2
+        while (reference / (sample * 2) >= maxSide) sample *= 2
         val decoded = open(file).use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
         } ?: return null
@@ -131,7 +138,11 @@ class ThumbnailStore(
             0
         }
         val scaled = scaleToFit(decoded, maxSide)
-        return if (rotation == 0) scaled else Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+        if (scaled !== decoded) decoded.recycle()
+        if (rotation == 0) return scaled
+        val turned = Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+        if (turned !== scaled) scaled.recycle()
+        return turned
     }
 
     private fun videoFrame(file: VaultFile, maxSide: Int): Bitmap? = withRetriever(file) { retriever ->

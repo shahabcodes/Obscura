@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shahaabapps.obscura.BuildConfig
 import com.shahaabapps.obscura.backup.BackupManager
+import com.shahaabapps.obscura.media.PlaybackSettings
 import com.shahaabapps.obscura.ui.components.canUseStrongBiometric
 import com.shahaabapps.obscura.ui.setup.PassphraseStrength
 import com.shahaabapps.obscura.vault.AutoLock
@@ -93,7 +94,13 @@ class SecurityViewModel @Inject constructor(
     private val settings: VaultSettings,
     private val panic: PanicLock,
     private val backups: BackupManager,
+    private val playback: PlaybackSettings,
 ) : ViewModel() {
+
+    /** The app's own volume, 0 to 1, on top of the phone's. */
+    val volume: StateFlow<Float> = playback.volume
+
+    fun setVolume(level: Float) = playback.setVolume(level)
 
     private val _decoy = MutableStateFlow(DecoySetup())
     val decoy: StateFlow<DecoySetup> = _decoy.asStateFlow()

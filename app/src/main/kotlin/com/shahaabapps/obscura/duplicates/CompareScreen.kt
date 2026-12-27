@@ -101,8 +101,9 @@ fun CompareScreen(
     first = first.coerceIn(videos.indices)
     second = second.coerceIn(videos.indices)
 
-    val lead = rememberVaultPlayer(factory)
-    val follow = rememberVaultPlayer(factory)
+    val lead = rememberVaultPlayer(factory, com.shahaabapps.obscura.media.SHARED_BUFFER_BYTES * 2, ownVolume = true)
+    val follow = rememberVaultPlayer(factory, com.shahaabapps.obscura.media.SHARED_BUFFER_BYTES * 2, ownVolume = true)
+    val gain by com.shahaabapps.obscura.media.rememberAppGain()
     val leadState = rememberPlaybackState(lead)
     val followState = rememberPlaybackState(follow)
 
@@ -114,9 +115,9 @@ fun CompareScreen(
     }
     LaunchedEffect(lead, videos[first].id) { load(lead, videos[first], atMs, wasPlaying) }
     LaunchedEffect(follow, videos[second].id) { load(follow, videos[second], lead.currentPosition.coerceAtLeast(atMs), lead.playWhenReady) }
-    LaunchedEffect(heard) {
-        lead.volume = if (heard == 0) 1f else 0f
-        follow.volume = if (heard == 1) 1f else 0f
+    LaunchedEffect(heard, gain) {
+        lead.volume = if (heard == 0) gain else 0f
+        follow.volume = if (heard == 1) gain else 0f
     }
     // Keeps the second copy on the first: the same play or pause, and the same moment.
     LaunchedEffect(lead, follow) {

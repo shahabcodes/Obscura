@@ -74,7 +74,8 @@ import com.shahaabapps.obscura.vault.FileKind
 import com.shahaabapps.obscura.vault.VaultFile
 
 private val LINE = 14.dp
-private const val PHOTO_SIDE = 2048
+// No pane is more than about three quarters of the screen, so this is plenty and keeps four in memory.
+private const val PHOTO_SIDE = 1536
 
 /**
  * Two to four photos and videos on screen at once. The lines between them can be dragged to
@@ -112,12 +113,18 @@ fun SplitScreen(ids: List<String>, onBack: () -> Unit, viewModel: SplitViewModel
     }
 
     // Made once for the screen, not per pane, so turning the layout keeps every video playing.
-    val players: List<ExoPlayer?> = files.map { f -> if (f.kind == FileKind.VIDEO) rememberVaultPlayer(factory) else null }
-    val stills: List<Bitmap?> = files.map { f ->
+    val players: List<ExoPlayer?> = files.map { f -> if (f.kind == FileKind.VIDEO) rememberVaultPlayer(factory, SHARED_BUFFER_BYTES, ownVolume = true) else null }
+    // Each photo decoded for this screen alone, and let go of as soon as the screen goes: null
+    // while decoding, then the picture, or [Unshowable] when it couldn't be decoded.
+    val stills: List<Still?> = files.map { f ->
         if (f.kind == FileKind.VIDEO) {
             null
         } else {
-            produceState<Bitmap?>(null, f.id) { value = runCatching { viewModel.display(f, PHOTO_SIDE) }.getOrNull() }.value
+            val still = produceState<Still>(Still.Decoding, f.id) {
+                value = runCatching { viewModel.display(f, PHOTO_SIDE) }.getOrNull()?.let { Still.Shown(it) } ?: Still.Unshowable
+            }.value
+            DisposableEffect(still) { onDispose { (still as? Still.Shown)?.bitmap?.recycle() } }
+            still
         }
     }
     files.forEachIndexed { i, f ->
@@ -129,7 +136,17 @@ fun SplitScreen(ids: List<String>, onBack: () -> Unit, viewModel: SplitViewModel
         }
     }
     LaunchedEffect(playing) { players.forEach { it?.playWhenReady = playing } }
-    LaunchedEffect(heard) { players.forEachIndexed { i, p -> p?.volume = if (i == heard) 1f else 0f } }
+    // Leaving the app pauses every player; the button says so on return rather than "Pause all".
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) playing = false
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val gain by rememberAppGain()
+    LaunchedEffect(heard, gain) { players.forEachIndexed { i, p -> p?.volume = if (i == heard) gain else 0f } }
 
     val pane: @Composable (Int, Modifier) -> Unit = { i, modifier ->
         Pane(
@@ -237,7 +254,7 @@ private fun Split(
 @Composable
 private fun Pane(
     file: VaultFile,
-    still: Bitmap?,
+    still: Still?,
     player: ExoPlayer?,
     heard: Boolean,
     onHear: () -> Unit,
@@ -245,6 +262,9 @@ private fun Pane(
     viewModel: SplitViewModel,
     modifier: Modifier,
 ) {
+    // The gesture below outlives recompositions; it must call today's focus, which knows where
+    // the lines are now, not the one from when the pane first appeared.
+    val focus by rememberUpdatedState(onFocus)
     var scale by remember(file.id) { mutableFloatStateOf(1f) }
     var offset by remember(file.id) { mutableStateOf(Offset.Zero) }
     val zoom = rememberTransformableState { z, pan, _ ->
@@ -257,7 +277,7 @@ private fun Pane(
                 detectTapGestures(onDoubleTap = {
                     scale = 1f
                     offset = Offset.Zero
-                    onFocus()
+                    focus()
                 })
             }
             .transformable(zoom)
@@ -271,10 +291,10 @@ private fun Pane(
             translationY = offset.y
         }
         if (player == null) {
-            if (still != null) {
-                Image(still.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = zoomed)
-            } else {
-                Text("Loading…", style = PrismType.label, color = Prism.Muted)
+            when (still) {
+                is Still.Shown -> Image(still.bitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = zoomed)
+                Still.Unshowable -> Text("Can't show this one here", style = PrismType.label, color = Prism.Muted)
+                else -> Text("Loading…", style = PrismType.label, color = Prism.Muted)
             }
         } else {
             VideoPane(file, player, viewModel, zoomed)
@@ -287,6 +307,13 @@ private fun Pane(
             )
         }
     }
+}
+
+/** A photo's state in its pane. */
+private sealed interface Still {
+    data object Decoding : Still
+    data object Unshowable : Still
+    class Shown(val bitmap: Bitmap) : Still
 }
 
 @Composable

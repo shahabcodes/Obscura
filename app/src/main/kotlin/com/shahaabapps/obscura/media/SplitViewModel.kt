@@ -13,9 +13,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
-/** The two to four photos and videos the split view shows, in the order they were picked. */
+/** The two to four photos and videos the split view shows, in the order the gallery shows them. */
 @HiltViewModel
 class SplitViewModel @Inject constructor(private val session: VaultSession) : ViewModel() {
     private val _files = MutableStateFlow<List<VaultFile>?>(null)
@@ -37,11 +38,16 @@ class SplitViewModel @Inject constructor(private val session: VaultSession) : Vi
     fun dataSourceFactory(): DataSource.Factory? {
         val vault = session.openVault ?: return null
         return SealedDataSource.Factory(vault.keys.fileCipher, vault.files) { id ->
-            if (session.openVault !== vault) null else _files.value?.firstOrNull { it.id == id }
+            if (session.openVault !== vault || session.covered.value) null else _files.value?.firstOrNull { it.id == id }
         }
     }
 
-    suspend fun display(file: VaultFile, maxSide: Int): Bitmap? = session.openVault?.thumbnails?.display(file, maxSide)
+    // One large photo decoded at a time: four at once beside four videos can run out of memory.
+    private val decoding = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun display(file: VaultFile, maxSide: Int): Bitmap? = decoding.withLock {
+        if (session.covered.value) null else session.openVault?.thumbnails?.display(file, maxSide)
+    }
 
     suspend fun thumbnail(file: VaultFile): Bitmap? = session.openVault?.thumbnails?.thumbnail(file)
 }

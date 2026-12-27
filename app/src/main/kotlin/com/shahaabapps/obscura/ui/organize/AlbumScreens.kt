@@ -1,5 +1,8 @@
 package com.shahaabapps.obscura.ui.organize
 
+import androidx.compose.ui.semantics.selected
+import com.shahaabapps.obscura.media.SplitPickBar
+import com.shahaabapps.obscura.media.pickForSplit
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -176,16 +179,18 @@ fun AlbumEditor(initialName: String, initialColor: Long, action: String, onSubmi
 }
 
 @Composable
-fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile, List<VaultFile>) -> Unit, viewModel: AlbumsViewModel = hiltViewModel()) {
+fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile, List<VaultFile>) -> Unit, onSplit: (List<String>) -> Unit = {}, viewModel: AlbumsViewModel = hiltViewModel()) {
     val album by remember(id) { viewModel.album(id) }.collectAsState(initial = null)
     val files by remember(id) { viewModel.filesIn(id) }.collectAsState(initial = emptyList())
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    val pick = com.shahaabapps.obscura.media.rememberSplitPick()
 
+    Box(Modifier.fillMaxSize().background(Prism.Ink)) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (pick.picking) 110.dp else 16.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -218,7 +223,13 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile, List<Vau
             if (file.kind == com.shahaabapps.obscura.vault.FileKind.PHOTO || file.kind == com.shahaabapps.obscura.vault.FileKind.VIDEO) {
                 MediaTile(
                     file, viewModel::thumbnail, badge = null, radius = 8,
-                    modifier = Modifier.aspectRatio(1f).semantics { contentDescription = "${GalleryLogic.typeLabel(file)}, ${file.name}" }.clickable(role = Role.Button) { onOpenFile(file, files) },
+                    modifier = Modifier.aspectRatio(1f)
+                        .semantics {
+                            contentDescription = "${GalleryLogic.typeLabel(file)}, ${file.name}"
+                            if (pick.picking) selected = file.id in pick.ids
+                        }
+                        .pickForSplit(file, pick) { onOpenFile(file, files) },
+                    selected = if (pick.picking) file.id in pick.ids else null,
                 )
             } else {
                 Box(
@@ -227,6 +238,8 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile, List<Vau
                 ) { Text(file.name, style = PrismType.label, color = Prism.Paper, maxLines = 3) }
             }
         }
+    }
+    SplitPickBar(pick, files, onSplit, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }
 
     if (confirmDelete) {

@@ -319,7 +319,10 @@ fun GalleryScreen(
                 onAlbum = { pickingAlbum = true },
                 onFavourite = viewModel::favoriteSelected,
                 onShred = { confirm = BulkAction.SHRED },
-                canSplit = com.shahaabapps.obscura.media.SplitLogic.canShow(viewModel.selectedFiles().map { it.kind }),
+                canSplit = remember(state.flat, selection) {
+                    selection.size in com.shahaabapps.obscura.media.SplitLogic.MIN_ITEMS..com.shahaabapps.obscura.media.SplitLogic.MAX_ITEMS &&
+                        com.shahaabapps.obscura.media.SplitLogic.canShow(state.flat.filter { it.id in selection }.map { it.kind })
+                },
                 onSplit = {
                     val ids = viewModel.selectedFiles().map { it.id }
                     viewModel.endSelecting()

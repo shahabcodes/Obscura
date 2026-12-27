@@ -20,4 +20,5 @@ interface VaultEntryPoint {
     fun gallerySettings(): com.shahaabapps.obscura.ui.gallery.GallerySettingsStore
     fun similarIndexer(): com.shahaabapps.obscura.similar.SimilarIndexer
     fun shredder(): Shredder
+    fun playbackSettings(): com.shahaabapps.obscura.media.PlaybackSettings
 }

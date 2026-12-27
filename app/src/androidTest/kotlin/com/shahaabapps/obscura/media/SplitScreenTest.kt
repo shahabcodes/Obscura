@@ -85,6 +85,12 @@ class SplitScreenTest {
         val big = photos[1].size.let { it.width * it.height }
         val small = photos[0].size.let { it.width * it.height }
         assert(big > small * 4) { "the double-tapped photo is the main one ($big vs $small)" }
+        // Again: everything evens out, including the line dragged earlier.
+        compose.onAllNodesWithContentDescription("Photo, double-tap to make it big")[1].performTouchInput { doubleClick() }
+        compose.waitForIdle()
+        val areas = (compose.onAllNodesWithContentDescription("Photo, double-tap to make it big").fetchSemanticsNodes() +
+            compose.onAllNodesWithContentDescription("Video, double-tap to make it big").fetchSemanticsNodes()).map { it.size.width * it.size.height }
+        assert(areas.max() - areas.min() <= areas.max() / 20) { "evened out: $areas" }
 
         // Paused together; turned the other way.
         compose.onNodeWithContentDescription("Pause all").performClick()

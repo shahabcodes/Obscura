@@ -8,6 +8,30 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-27
+
+### Added
+- **App volume.** A slider under Security → Playback sets how loud the vault plays, from silent to the phone's own volume. With the phone at full volume and the app at 0%, videos and audio in the vault make no sound while music and calls elsewhere keep theirs. Android doesn't let an app play louder than the phone, so 100% means the phone's volume. It applies to every player: videos, the reel, audio, split view and Compare.
+- **Split view from albums, Favourites and search.** Hold a photo or video to start picking, tap others to add or remove them, then tap Split. Only the gallery could do this before. The other bulk actions (share, save a copy, shred) are still in the gallery only.
+
+### Fixed
+- **Split view crashed with four large videos.** Each video player read up to about 130 MB of decrypted video ahead of where it was playing, so four long, high-bitrate videos (like a phone's 4K recordings) ran the app out of memory within seconds. Players now read a few seconds ahead at most: 32 MB for one video, 4 MB each in split view, and 8 MB each in Compare. Reading from the phone itself is fast enough that playback doesn't need more. The vault was never affected; the app just closed.
+- **The screen could go blank after locking from the reel.** If the vault locked while the reel was open, the reel closed itself a moment later and took the lock screen with it, leaving an empty screen until Back was pressed. Nothing was shown, because the vault was already locked. The reel, and the document viewer, which had the same flaw, now only close themselves.
+- **The Videos tab in Search could miss videos.** Search kept the 500 best matches of every kind and only then kept the videos, so in a vault of mostly photos the videos often never made the cut. Photos, Videos and All now apply while matching.
+- **In split view, a second double-tap didn't even the panes out,** and a double-tap ignored any line dragged before it. Both now work.
+- In split view, the button said "Pause all" after coming back to the app, although leaving it had paused everything. It now says "Play all".
+- **Split view could run out of memory on very large or panoramic photos.** A wide panorama was decoded at full size before being shrunk, and split view decoded up to four at once beside four videos. Photos shown whole are now decoded at about the size they're shown, split view decodes them one at a time at a size that fits its panes, and each is freed as soon as split view closes. A photo that still can't be decoded says so instead of showing "Loading…" forever, and the viewer shows no preview instead of closing.
+- **One unusual picture could make a Best looking search fail.** A picture more than 128 times wider than tall broke the sharpness check and with it the whole search. It's now judged without that check.
+- Split view no longer reads anything while the lock screen covers a vault kept open by an import or scan.
+- Selecting in a large gallery no longer rechecks every file to decide whether Split can be used.
+
+### Tests
+- An 8000×1500 panorama is decoded no bigger than it's shown, and its thumbnail is unchanged.
+- Four 45-second, 40 Mbit/s videos play together in split view and grow the heap by about 55 MB; before, they filled it and crashed the app.
+- A second double-tap in split view evens every pane out, including a line dragged earlier.
+- Each player follows the app volume as it changes, and the setting is kept.
+- Holding in Favourites and in search results, then tapping Split, opens the picked files together; a tap while picking adds or removes instead of opening.
+
 ## [0.23.0] - 2026-12-27
 
 ### Added

@@ -278,13 +278,16 @@ fun ObscuraNavHost(
                 )
             }
             composable("${Routes.DOCUMENT}/{id}") { entry ->
-                DocumentScreen(hiltViewModel(), entry.arguments?.getString("id").orEmpty(), onBack = { navController.popBackStack() })
+                // Only from this screen itself: when the vault locks its file vanishes, and a late
+                // "nothing here, go back" must not pop the lock screen that replaced it.
+                DocumentScreen(hiltViewModel(), entry.arguments?.getString("id").orEmpty(), onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() })
             }
             composable("${Routes.REEL}/{id}") { entry ->
                 ReelScreen(
                     viewModel = hiltViewModel(),
                     startId = entry.arguments?.getString("id").orEmpty(),
-                    onClose = { navController.popBackStack() },
+                    // Guarded like the viewer: emptied by a lock, it must not pop the lock screen.
+                    onClose = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
                 )
             }
             composable(Routes.VIDEOS) {
@@ -304,7 +307,10 @@ fun ObscuraNavHost(
             }
             composable(Routes.SEARCH) {
                 val gallery: GalleryViewModel = hiltViewModel()
-                SearchScreen(onOpen = { file, among -> navController.openFile(file, gallery, among) })
+                SearchScreen(
+                    onOpen = { file, among -> navController.openFile(file, gallery, among) },
+                    onSplit = { ids -> navController.navigate(Routes.SPLIT + Lineup.query(Lineup.put(ids))) },
+                )
             }
             composable(Routes.ALBUMS) {
                 AlbumsScreen(onOpenAlbum = { id -> navController.navigate("${Routes.ALBUM}/$id") })
@@ -315,6 +321,7 @@ fun ObscuraNavHost(
                     id = entry.arguments?.getString("id").orEmpty(),
                     onBack = { navController.popBackStack() },
                     onOpenFile = { file, among -> navController.openFile(file, gallery, among) },
+                    onSplit = { ids -> navController.navigate(Routes.SPLIT + Lineup.query(Lineup.put(ids))) },
                 )
             }
             composable(Routes.SECURITY) {

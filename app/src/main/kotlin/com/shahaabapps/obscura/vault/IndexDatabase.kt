@@ -176,6 +176,10 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE id IN (:ids)")
     suspend fun getAll(ids: List<String>): List<VaultFile>
 
+    /** The ids of every file of these kinds (by name, as stored). */
+    @Query("SELECT id FROM files WHERE kind IN (:kinds)")
+    suspend fun idsOfKinds(kinds: List<String>): List<String>
+
     @Query("SELECT * FROM files ORDER BY takenAt DESC")
     fun observeAll(): Flow<List<VaultFile>>
 
