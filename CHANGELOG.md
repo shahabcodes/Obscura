@@ -8,6 +8,14 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-27
+
+### Fixed
+- **Video and audio players let go of the vault the moment it locks.** When the vault locked with the screen off, or by auto-lock in the background, a paused player kept its decoders, decoded frames and the open sealed file until the screen came back on. Nothing played or showed, but it stayed in memory longer than it should. Every player (the video player, the reel, audio, and Compare) now stops and drops all of it as soon as the vault locks.
+
+### Tests
+- A playing video stops and holds nothing from the vault one second after a lock, with no frames drawn in between, as with the screen off. Without the fix the player was still ready to play.
+
 ## [0.22.0] - 2026-12-27
 
 ### Added

@@ -19,7 +19,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.shahaabapps.obscura.vault.VaultEntryPoint
 import com.shahaabapps.obscura.vault.VaultFile
+import com.shahaabapps.obscura.vault.VaultState
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -38,15 +46,36 @@ fun rememberVaultPlayer(factory: DataSource.Factory): ExoPlayer {
             .build()
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val session = remember(context) {
+        EntryPointAccessors.fromApplication(context.applicationContext, VaultEntryPoint::class.java).session()
+    }
     DisposableEffect(lifecycle, player) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) player.pause() }
         lifecycle.addObserver(observer)
+        // The moment the vault locks, let go of everything it opened: decoders, decoded frames,
+        // and the open sealed file with its key. Not left to the screen going away, which waits
+        // for a frame to be drawn, and a phone with its screen off draws none until it wakes.
+        val watch = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        watch.launch {
+            session.state.collect { state ->
+                if (state !is VaultState.Unlocked) stopForLock(player)
+            }
+        }
         onDispose {
+            watch.cancel()
             lifecycle.removeObserver(observer)
             player.release()
         }
     }
     return player
+}
+
+/** Drops what [player] holds from the vault, keeping the player itself for its screen to dispose. */
+fun stopForLock(player: Player) {
+    player.playWhenReady = false
+    player.stop()
+    player.clearMediaItems()
+    player.clearVideoSurface()
 }
 
 fun mediaItem(file: VaultFile): MediaItem =
