@@ -59,6 +59,10 @@ class ShredUndo @Inject constructor(
     private val _pending = MutableStateFlow<Pending?>(null)
     val pending: StateFlow<Pending?> = _pending.asStateFlow()
 
+    /** The last shred taken back, by [Pending.id]. */
+    private val _undone = MutableStateFlow<Long?>(null)
+    val undone: StateFlow<Long?> = _undone.asStateFlow()
+
     /** How long there is to undo. Only tests change it. */
     @Volatile internal var windowMs = WINDOW_MS
 
@@ -154,6 +158,7 @@ class ShredUndo @Inject constructor(
                 when {
                     back -> {
                         batch = null
+                        _undone.value = id
                         letGo()
                     }
                     // It failed with the vault still open (a full disk, say): offer it again

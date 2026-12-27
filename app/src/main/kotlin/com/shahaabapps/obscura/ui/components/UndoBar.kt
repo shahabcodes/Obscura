@@ -29,7 +29,8 @@ fun UndoBar(pending: ShredUndo.Pending, onUndo: () -> Unit, modifier: Modifier =
             if (pending.count == 1) "1 file shredded" else "%,d files shredded".format(pending.count),
             style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
             color = Prism.Ink,
+            modifier = Modifier.weight(1f, fill = false),
         )
-        TextButton(onClick = onUndo) { Text("Undo", style = PrismType.button, color = Prism.Ink) }
+        TextButton(onClick = onUndo) { Text("Undo", style = PrismType.button, color = Prism.Ink, maxLines = 1, softWrap = false) }
     }
 }

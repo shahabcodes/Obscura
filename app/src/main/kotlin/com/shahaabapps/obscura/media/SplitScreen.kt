@@ -106,6 +106,8 @@ fun SplitScreen(ids: List<String>, onBack: () -> Unit, viewModel: SplitViewModel
     var across by rememberSaveable { mutableStateOf(false) }
     var playing by rememberSaveable { mutableStateOf(true) }
     val firstVideo = files.indexOfFirst { it.kind == FileKind.VIDEO }
+    // Where each video has got to, so turning the phone, which makes new players, carries on from there.
+    var places by rememberSaveable { mutableStateOf(LongArray(files.size)) }
     var heard by rememberSaveable { mutableStateOf(firstVideo) }
     val shares = SplitLogic.Shares(main, first, second, across)
     fun apply(s: SplitLogic.Shares) {
@@ -130,7 +132,7 @@ fun SplitScreen(ids: List<String>, onBack: () -> Unit, viewModel: SplitViewModel
     files.forEachIndexed { i, f ->
         val player = players[i] ?: return@forEachIndexed
         LaunchedEffect(player) {
-            player.setMediaItem(mediaItem(f))
+            player.setMediaItem(mediaItem(f), places.getOrElse(i) { 0L })
             player.repeatMode = Player.REPEAT_MODE_ONE
             player.prepare()
         }
@@ -141,6 +143,9 @@ fun SplitScreen(ids: List<String>, onBack: () -> Unit, viewModel: SplitViewModel
     val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+                places = LongArray(players.size) { players[it]?.currentPosition?.coerceAtLeast(0) ?: 0 }
+            }
             // Turning the phone stops the screen too, but the user is still watching.
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && activity?.isChangingConfigurations != true) playing = false
         }

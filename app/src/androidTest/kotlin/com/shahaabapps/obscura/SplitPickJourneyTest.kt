@@ -137,6 +137,31 @@ class SplitPickJourneyTest {
         assertTrue("gap between the bar and the tabs is $gap dp", gap in 0f..60f)
     }
 
+    @Test
+    fun searchResults_canStillBeSeenWhilePickingWithThePhoneSideways() {
+        scenario!!.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        try {
+            compose.waitUntilAtLeastOneExists(hasContentDescription("Search"), 10_000)
+            compose.onNodeWithContentDescription("Search").performClick()
+            compose.waitUntilAtLeastOneExists(hasSetTextAction(), 10_000)
+            compose.onNode(hasSetTextAction()).performTextInput("jpg")
+            // Sideways, the keyboard leaves no room for results until it is put away.
+            scenario!!.onActivity { it.window.insetsController!!.hide(android.view.WindowInsets.Type.ime()) }
+            hold("photo, p2.jpg")
+            compose.waitUntilAtLeastOneExists(hasText("1 selected"), 5_000)
+            Thread.sleep(1_500) // the keyboard sliding away
+            compose.waitForIdle()
+            val bar = compose.onNodeWithText("Shred").fetchSemanticsNode().boundsInRoot
+            val inView = compose.onAllNodes(hasContentDescription("photo, p", substring = true)).fetchSemanticsNodes().count { it.boundsInRoot.height > 0 && it.boundsInRoot.center.y < bar.top }
+            assertTrue("a result shows above the bar", inView >= 1)
+            // The search box is back once nothing is picked.
+            tap("photo, p2.jpg")
+            compose.waitUntilAtLeastOneExists(hasSetTextAction(), 5_000)
+        } finally {
+            scenario!!.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
+    }
+
     private fun names() = runBlocking { entry.session().openVault!!.database.files().all().map { it.name }.toSet() }
 
     private fun shredSelected() {

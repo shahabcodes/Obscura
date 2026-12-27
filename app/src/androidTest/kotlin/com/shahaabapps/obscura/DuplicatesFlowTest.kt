@@ -111,4 +111,23 @@ class DuplicatesFlowTest {
         val left = runBlocking { entry.session().openVault!!.database.files().observeAll().first() }
         assertEquals(listOf("original.jpg"), left.map { it.name })
     }
+
+    @Test
+    fun undoingTheShredBringsTheCopiesBackToTheList() {
+        compose.onNodeWithText("Photos").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Duplicates"), 10_000)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Duplicates").performClick()
+        stepUntil("YOU CAN FREE")
+        compose.onNode(hasText("Shred 2", substring = true) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        stepUntil("You have 10 seconds to undo")
+        compose.onAllNodesWithText("Shred")[0].performSemanticsAction(SemanticsActions.OnClick)
+        stepUntil("2 copies shredded")
+        compose.onNodeWithText("can't come back", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Undo").performSemanticsAction(SemanticsActions.OnClick)
+        // Looked at again by itself: the set is there once more, and nothing says it's gone.
+        stepUntil("2 marked across 1 sets")
+        assertEquals(3, runBlocking { entry.session().openVault!!.database.files().count() })
+        compose.mainClock.autoAdvance = true
+    }
 }

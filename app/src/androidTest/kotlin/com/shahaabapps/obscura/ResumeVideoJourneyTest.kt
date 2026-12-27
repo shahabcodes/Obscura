@@ -113,4 +113,40 @@ class ResumeVideoJourneyTest {
         compose.waitUntilAtLeastOneExists(hasContentDescription("Seek"), 5_000)
         assertTrue(compose.onAllNodesWithContentDescription("Pause").fetchSemanticsNodes().isNotEmpty())
     }
+
+    /** The next video begins where it was left when the one before runs out, and a jump is kept at once. */
+    @Test
+    fun theNextVideoPlayingByItselfPicksUpToo_andAJumpIsWrittenDownAtOnce() {
+        val db = entry.session().openVault!!.database
+        val (long, next) = runBlocking {
+            VideoLengthFixture.seal(VideoLengthFixture.encodeMp4(70, "next-src.mp4"), "next.mp4", 1_700_000_000_000L)
+            val all = db.files().all().associateBy { it.name }
+            all.getValue("long.mp4").id to all.getValue("next.mp4").id
+        }
+        fun place(id: String) = runBlocking { db.positions().all().firstOrNull { it.id == id }?.positionMs }
+        runBlocking { db.positions().put(next, 40_000) }
+        play()
+        repeat(3) { doubleTap(0.85f) }
+        // While playing, and well before the five-second save.
+        compose.waitUntil(2_500) { (place(long) ?: 0) >= 30_000 }
+        repeat(6) { doubleTap(0.85f) }
+        compose.waitUntilAtLeastOneExists(hasText("1:10"), 30_000)
+        compose.waitUntilAtLeastOneExists(hasText("Picked up where you stopped"), 5_000)
+        compose.waitUntilAtLeastOneExists(hasText("0:4", substring = true), 5_000)
+        assertTrue("its place is kept", (place(next) ?: 0) >= 40_000)
+        compose.waitUntil(5_000) { place(long) == null }
+    }
+
+    @Test
+    fun turningThePhoneKeepsThePlaybackSpeed() {
+        play()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("2.0\u00d7"), 5_000)
+        compose.onNodeWithText("2.0\u00d7").performClick()
+        val chosen = hasText("2.0\u00d7") and androidx.compose.ui.test.isSelected()
+        compose.waitUntilAtLeastOneExists(chosen, 5_000)
+        scenario!!.recreate()
+        compose.waitUntilAtLeastOneExists(hasText("2.0\u00d7"), 15_000)
+        compose.waitUntilAtLeastOneExists(chosen, 5_000)
+    }
 }

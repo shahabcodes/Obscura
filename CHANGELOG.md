@@ -11,17 +11,20 @@ section as the GitHub release notes.
 ### Added
 - **Undo after shredding.** Shredded files leave the vault at once, and for ten seconds an Undo button brings them back with their album, favourite and everything else. Then their keys and contents are destroyed as before. Locking ends the ten seconds early: files still waiting are destroyed behind the lock screen before the vault closes. Backing up ends them early too, so a backup never holds a file you have shredded. A panic lock doesn't wait for anything, and neither does the app being closed or killed: files caught by either are destroyed the next time that vault is unlocked, and can't be brought back. It works everywhere you can shred, including Duplicates.
 - **The same select bar everywhere.** Holding a file in an album, Favourites or search results now offers what the gallery does: share, save a copy, album, favourite, split and shred, with Select all. Documents and audio can be selected too. In albums you can also drag across tiles.
-- **Videos pick up where you stopped.** A video of a minute or more starts where you left it, with a Start over button. The place is kept in the encrypted index and is destroyed with the file.
+- **Videos pick up where you stopped.** A video of a minute or more starts where you left it, with a Start over button, also when it plays by itself after another. The place is kept in the encrypted index and is destroyed with the file.
 - **Volume and mute beside the video.** A bar turns the app's volume up and down, and one tap mutes it or brings it back.
 - **Double-tap to skip.** Double-tapping the left or right of a video jumps ten seconds. The middle still zooms.
 
 ### Changed
 - **Videos fill the screen.** The controls now lie over the picture and get out of the way after a few seconds of playing; tap to bring them back. Speed, details and Up next are under More.
 - **Security is now Settings,** in five groups: Locking, Privacy, Watching, Your vault and About. The health card names the next thing worth doing and has a button for it. The score now counts a backup made in the last 30 days, so it may be lower than before.
-- **The tab bar names the tab you're on.**
+- **The tab bar names the tab you're on,** where the screen is wide enough for the name. On narrower ones it shows icons only, so every tab stays easy to tap.
+- **Duplicates says when a shred can still be undone,** and looks again by itself if you undo it.
+- With the phone held sideways, Search puts its box and options away while you pick files, so you can see what you're picking.
 
 ### Fixed
-- Turning the phone in split view paused every video. They now keep playing.
+- Turning the phone in split view paused every video and sent it back to the start. They now keep playing from where they were.
+- Turning the phone put a video's playback speed back to normal.
 - In Search, files selected before changing the filter or the words still counted once they were off the screen. Only what's on screen counts and is acted on.
 - What was typed in Search, and anything selected there or in an album, is now cleared whenever the vault locks.
 - If work finished while a system file picker was still open and a lock was due, the vault stayed open behind the lock screen until the picker closed. It now locks as soon as the work ends.

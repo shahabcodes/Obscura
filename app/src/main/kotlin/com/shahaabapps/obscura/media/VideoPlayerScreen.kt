@@ -136,6 +136,7 @@ fun VideoPlayerScreen(
     var atId by rememberSaveable { mutableStateOf(startId) }
     var atMs by rememberSaveable { mutableStateOf(0L) }
     var atPlaying by rememberSaveable { mutableStateOf(true) }
+    var atSpeed by rememberSaveable { mutableStateOf(1f) }
     LaunchedEffect(known.isNotEmpty()) {
         if (started || known.isEmpty()) return@LaunchedEffect
         val restoring = queue != null
@@ -156,18 +157,20 @@ fun VideoPlayerScreen(
             started = true
             queue = ArrayList(ids)
             player.setMediaItems(ids.map { mediaItem(known.getValue(it)) }, at, if (restoring) atMs else resume ?: 0)
+            player.setPlaybackSpeed(atSpeed)
             player.prepare()
             if (!restoring || atPlaying) player.play()
         }
     }
     val playback = rememberPlaybackState(player)
-    LaunchedEffect(playback.index, playback.positionMs, playback.isPlaying) {
+    LaunchedEffect(playback.index, playback.positionMs, playback.isPlaying, playback.speed) {
         if (!started) return@LaunchedEffect
         player.currentMediaItem?.mediaId?.let { atId = it }
         atMs = player.currentPosition.coerceAtLeast(0)
         atPlaying = player.playWhenReady
+        atSpeed = player.playbackParameters.speed
     }
-    // Where the user is, written down every few seconds, on every pause, and on leaving.
+    // Where the user is, written down every few seconds, on every jump and pause, and on leaving.
     val writeDown = {
         val id = player.currentMediaItem?.mediaId
         val length = player.duration
@@ -188,16 +191,31 @@ fun VideoPlayerScreen(
         }
     }
     androidx.compose.runtime.DisposableEffect(player) {
-        // Moving on, by a swipe or by itself, leaves the old video where it was.
+        // Moving on, by a swipe or by itself, leaves the old video where it was. A jump is
+        // written down at once, as a lock soon after it would lose it.
         val listener = object : Player.Listener {
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
                 val id = old.mediaItem?.mediaId ?: return
-                if (id == new.mediaItem?.mediaId) return
-                val length = known[id]?.durationMs ?: return
-                val keep = if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) null else ResumeLogic.keep(old.positionMs, length)
-                if (stoppedAt[id] == keep) return
-                if (keep == null) stoppedAt.remove(id) else stoppedAt[id] = keep
-                positions.save(id, keep)
+                val next = new.mediaItem?.mediaId
+                if (id == next && reason != Player.DISCONTINUITY_REASON_SEEK) return
+                val byItself = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+                known[id]?.durationMs?.let { length ->
+                    val keep = when {
+                        id == next -> ResumeLogic.keep(new.positionMs, length)
+                        byItself -> null
+                        else -> ResumeLogic.keep(old.positionMs, length)
+                    }
+                    if (stoppedAt[id] != keep) {
+                        if (keep == null) stoppedAt.remove(id) else stoppedAt[id] = keep
+                        positions.save(id, keep)
+                    }
+                }
+                // The next video starts where it was left too, however it came to be playing.
+                if (byItself && next != null) {
+                    val from = stoppedAt[next]
+                    resumedId = next.takeIf { from != null }
+                    if (from != null) player.seekTo(new.mediaItemIndex, from)
+                }
             }
         }
         player.addListener(listener)
@@ -417,7 +435,8 @@ fun VideoPlayerScreen(
                     }) { Icon(Icons.Outlined.Forward10, null, tint = Prism.Paper) }
                 }
                 val over = Prism.Ink.copy(alpha = 0.6f)
-                val actions: @Composable () -> Unit = {
+                // Given a share of the width where seven don't fit side by side, so none is squeezed out.
+                val actions: @Composable (Modifier) -> Unit = { share ->
                     // The clip on screen, which leads the one playing while a page is still sliding in:
                     // a heart, an album or a share tapped mid-slide is meant for the clip arriving. Read
                     // again at the tap itself, since the page can turn before the screen is next drawn.
@@ -427,15 +446,15 @@ fun VideoPlayerScreen(
                         if (onPage.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         if (onPage.favorite) "Remove from favourites" else "Add to favourites",
                         { onPageNow().let { viewModel.setFavorite(it, !it.favorite) } },
-                        container = over, content = if (onPage.favorite) Prism.Pink else Prism.Paper,
+                        modifier = share, container = over, content = if (onPage.favorite) Prism.Pink else Prism.Paper,
                     )
                     // Pinned like the GIF below: the player may move on while the sheet is open.
-                    RoundIconButton(Icons.Outlined.Folder, "Album", { albumForId = onPageNow().id }, container = over, content = if (onPage.albumId != null) Prism.Sun else Prism.Paper)
-                    RoundIconButton(Icons.Outlined.Share, "Share", { sharingId = onPageNow().id }, container = over)
+                    RoundIconButton(Icons.Outlined.Folder, "Album", { albumForId = onPageNow().id }, modifier = share, container = over, content = if (onPage.albumId != null) Prism.Sun else Prism.Paper)
+                    RoundIconButton(Icons.Outlined.Share, "Share", { sharingId = onPageNow().id }, modifier = share, container = over)
                     RoundIconButton(Icons.Outlined.ImageSearch, "Find similar", {
                         player.pause()
                         onSimilar(onPageNow().id)
-                    }, container = over)
+                    }, modifier = share, container = over)
                     RoundIconButton(Icons.Outlined.Gif, "Make a GIF", {
                         viewModel.dismissGif()
                         // Pinned here: the player moves on by itself, and the GIF must come from the clip
@@ -446,19 +465,19 @@ fun VideoPlayerScreen(
                         gifFromId = current.id
                         gifFromMs = player.currentPosition.coerceAtLeast(0)
                         makingGif = true
-                    }, container = over)
-                    RoundIconButton(Icons.Outlined.DeleteForever, "Shred", { confirmShred = onPageNow() }, container = over, content = Prism.Orange)
-                    RoundIconButton(Icons.Outlined.MoreHoriz, "More", { more = true }, container = over)
+                    }, modifier = share, container = over)
+                    RoundIconButton(Icons.Outlined.DeleteForever, "Shred", { confirmShred = onPageNow() }, modifier = share, container = over, content = Prism.Orange)
+                    RoundIconButton(Icons.Outlined.MoreHoriz, "More", { more = true }, modifier = share, container = over)
                 }
                 if (wide) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         transport()
                         Spacer(Modifier.weight(1f))
-                        actions()
+                        actions(Modifier)
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally)) { transport() }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { actions() }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { actions(Modifier.weight(1f, fill = false)) }
                 }
             }
         }

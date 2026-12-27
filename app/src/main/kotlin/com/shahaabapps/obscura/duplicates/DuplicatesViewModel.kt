@@ -15,6 +15,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -141,7 +144,8 @@ sealed interface DuplicatesUi {
         val markedBytes get() = markedFiles.sumOf { it.sizeBytes }
     }
     data class Shredding(val done: Int, val total: Int) : DuplicatesUi
-    data class Done(val count: Int, val bytes: Long) : DuplicatesUi
+    /** [undoable] while the copies can still be brought back. */
+    data class Done(val count: Int, val bytes: Long, val undoable: Boolean = false) : DuplicatesUi
     data class Failed(val message: String) : DuplicatesUi
 }
 
@@ -228,7 +232,20 @@ class DuplicatesViewModel @Inject constructor(
                 return@launch
             }
             // Fewer than asked: the vault was locked first. The rest are still there.
-            _ui.value = DuplicatesUi.Done(done, targets.take(done).sumOf { it.sizeBytes })
+            val result = DuplicatesUi.Done(done, targets.take(done).sumOf { it.sizeBytes })
+            val mine = shredder.pending.value?.id
+            combine(shredder.pending, shredder.undone) { pending, undone -> (pending?.id == mine) to (undone == mine) }
+                .takeWhile { (waiting, undone) ->
+                    if (mine == null) {
+                        _ui.value = result
+                        return@takeWhile false
+                    }
+                    // Back in the vault: what is on screen is no longer true, so look again.
+                    if (undone) scan() else _ui.value = result.copy(undoable = waiting)
+                    // Not over yet when nothing waits: an undo shows as that for a moment.
+                    !undone
+                }
+                .collect()
         }
     }
 

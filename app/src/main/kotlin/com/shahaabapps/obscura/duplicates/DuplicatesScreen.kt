@@ -137,7 +137,7 @@ fun DuplicatesScreen(onBack: () -> Unit, viewModel: DuplicatesViewModel = hiltVi
                 } else {
                     ""
                 }
-                Text("Frees ${formatBytes(results.markedBytes)}. Their keys are destroyed, so they can't be recovered. The copy marked BEST in each set is kept unless you marked it too.$warning", style = PrismType.body, color = if (losing > 0) Prism.Orange else Prism.Muted)
+                Text("Frees ${formatBytes(results.markedBytes)}. You have 10 seconds to undo. Then their keys are destroyed and they can't be recovered. The copy marked BEST in each set is kept unless you marked it too.$warning", style = PrismType.body, color = if (losing > 0) Prism.Orange else Prism.Muted)
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -303,9 +303,16 @@ private fun Done(state: DuplicatesUi.Done, onBack: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         MotionArt(Motion.SUCCESS, Modifier.size(170.dp))
         Spacer(Modifier.height(22.dp))
-        Text("${formatBytes(state.bytes)} freed", style = PrismType.title, color = Prism.Paper)
+        val copies = "${state.count} ${if (state.count == 1) "copy" else "copies"} shredded"
+        val size = formatBytes(state.bytes)
+        Text(if (state.undoable) copies else "$size freed", style = PrismType.title, color = Prism.Paper)
         Spacer(Modifier.height(6.dp))
-        Text("${state.count} duplicate copies shredded. Their keys are destroyed, so they can't come back.", style = PrismType.body, color = Prism.Muted)
+        Text(
+            if (state.undoable) "You have 10 seconds to undo. Then their keys are destroyed and $size is freed."
+            else "$copies. Their keys are destroyed, so they can't come back.",
+            style = PrismType.body,
+            color = Prism.Muted,
+        )
         Spacer(Modifier.height(24.dp))
         GhostButton("Back to gallery", onClick = onBack)
     }

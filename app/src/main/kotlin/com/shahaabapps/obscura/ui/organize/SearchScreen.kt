@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -121,6 +122,9 @@ fun SearchScreen(
     LaunchedEffect(selecting) { if (selecting) focus.clearFocus() }
 
     Box(Modifier.fillMaxSize()) {
+    // On a phone held sideways, the search box and the select bar together would hide the very
+    // files being picked, so the box and the options step aside until picking is done.
+    val onlyFiles = selecting && LocalConfiguration.current.screenHeightDp < 480
     Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
         if (selecting) {
@@ -136,43 +140,47 @@ fun SearchScreen(
             Text("Search", style = PrismType.title, color = Prism.Paper)
         }
         Spacer(Modifier.height(12.dp))
-        SecretField(
-            label = "Search the vault",
-            value = query,
-            onValueChange = { viewModel.query.value = it },
-            placeholder = "Names, or what's in a photo, like \"beach\"",
-            revealable = false,
-            monospace = false,
-            keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
-            accent = Prism.Sun,
-            trailing = {
-                if (query.isNotEmpty()) IconButton(onClick = { viewModel.query.value = "" }) { Icon(Icons.Outlined.Close, "Clear search", tint = Prism.Paper) }
-                else Icon(Icons.Outlined.Search, null, tint = Prism.Muted, modifier = Modifier.padding(12.dp))
-            },
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SearchKind.entries.forEach { k ->
-                val on = k == kind
-                Text(
-                    k.label,
-                    style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
-                    color = if (on) Prism.Ink else Prism.Paper,
-                    modifier = Modifier.clip(CircleShape).background(if (on) Prism.Paper else Prism.Surface)
-                        .selectable(selected = on, role = Role.Tab) { viewModel.kind.value = k }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                )
+        if (!onlyFiles) {
+            SecretField(
+                label = "Search the vault",
+                value = query,
+                onValueChange = { viewModel.query.value = it },
+                placeholder = "Names, or what's in a photo, like \"beach\"",
+                revealable = false,
+                monospace = false,
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+                accent = Prism.Sun,
+                trailing = {
+                    if (query.isNotEmpty()) IconButton(onClick = { viewModel.query.value = "" }) { Icon(Icons.Outlined.Close, "Clear search", tint = Prism.Paper) }
+                    else Icon(Icons.Outlined.Search, null, tint = Prism.Muted, modifier = Modifier.padding(12.dp))
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SearchKind.entries.forEach { k ->
+                    val on = k == kind
+                    Text(
+                        k.label,
+                        style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
+                        color = if (on) Prism.Ink else Prism.Paper,
+                        modifier = Modifier.clip(CircleShape).background(if (on) Prism.Paper else Prism.Surface)
+                            .selectable(selected = on, role = Role.Tab) { viewModel.kind.value = k }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                }
             }
+            Spacer(Modifier.height(12.dp))
         }
-        Spacer(Modifier.height(12.dp))
         when {
             query.isBlank() -> Hint("Search runs inside the encrypted index on this phone. Type a name, or describe what's in a photo or video. Nothing is sent anywhere.")
             results.searched && results.files.isEmpty() && shownLooks.isEmpty() && !(pictures && typing && (scan.running || looks.query != query)) ->
                 EmptyState("No matches.", Modifier.padding(top = 12.dp), text = "Nothing sealed matches \"${query.trim()}\".")
             else -> LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 200.dp else 120.dp)) {
                 if (pictures && typing) {
-                    item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, query, photos) }
-                    item(key = "looks-options") { LooksOptions(order, top, photos) }
+                    if (!onlyFiles) {
+                        item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, query, photos) }
+                        item(key = "looks-options") { LooksOptions(order, top, photos) }
+                    }
                     items(shownLooks.chunked(4), key = { row -> "looks-" + row.first().id }) { row ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             row.forEach { file ->
