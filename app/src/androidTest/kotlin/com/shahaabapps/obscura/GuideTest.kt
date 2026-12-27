@@ -66,8 +66,8 @@ class GuideTest {
     @Test
     fun theTourIsReachableAndCoversEachPartOfTheApp() {
         compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 20_000)
-        compose.onNodeWithContentDescription("Security").performClick()
-        compose.waitUntilAtLeastOneExists(hasText("VAULT HEALTH"), 15_000)
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Watching"), 15_000)
 
         // The action is invoked rather than tapped: scrolling can leave a row under the bar
         // along the bottom, and a tap would land on that instead.

@@ -118,8 +118,8 @@ class PolishFlowTest {
     fun licencesOpenFromSecurity() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         waitForText("SEALED ON THIS PHONE")
-        compose.onNodeWithContentDescription("Security").performClick()
-        waitForText("VAULT HEALTH")
+        compose.onNodeWithContentDescription("Settings").performClick()
+        waitForText("Watching")
         snapshot("03-security")
         compose.onNodeWithText("Open-source licences").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitForText("Obscura is built on these projects")

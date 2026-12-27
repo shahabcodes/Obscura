@@ -85,7 +85,7 @@ class GalleryViewModel @Inject constructor(
     private val exportManager: ExportManager,
     private val shareGrants: ShareGrants,
     private val autoLock: AutoLock,
-    private val shredder: com.shahaabapps.obscura.vault.Shredder,
+    private val shredder: com.shahaabapps.obscura.vault.ShredUndo,
 ) : ViewModel() {
 
     val settings: StateFlow<GallerySettings> = settingsStore.settings

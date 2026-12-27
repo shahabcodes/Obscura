@@ -102,6 +102,77 @@ data class ClipEmbedding(
     override fun hashCode() = id.hashCode()
 }
 
+/**
+ * A file the user has shredded but can still take back for a few seconds (see [ShredUndo]). The
+ * whole row is moved here out of `files`, so nothing in the app lists, plays, exports or counts
+ * it meanwhile; undo moves it back, and otherwise the row and its key are destroyed.
+ */
+@Entity(tableName = "shredding", primaryKeys = ["id"])
+data class ShreddingFile(@androidx.room.Embedded val file: VaultFile)
+
+/** Where the user stopped in a longer video. Lives only inside the encrypted database. */
+@Entity(tableName = "playback_positions")
+data class PlaybackPosition(@PrimaryKey val id: String, val positionMs: Long)
+
+@Dao
+interface PlaybackPositionDao {
+    @Query("SELECT * FROM playback_positions")
+    suspend fun all(): List<PlaybackPosition>
+
+    /** Kept only for a file still in the vault, so a shred racing the player leaves nothing. */
+    @Query("INSERT OR REPLACE INTO playback_positions (id, positionMs) SELECT :id, :positionMs WHERE EXISTS (SELECT 1 FROM files WHERE id = :id)")
+    suspend fun put(id: String, positionMs: Long)
+
+    @Query("DELETE FROM playback_positions WHERE id = :id")
+    suspend fun forget(id: String)
+}
+
+@Dao
+abstract class ShreddingDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun hold(files: List<ShreddingFile>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    protected abstract suspend fun insertFiles(files: List<VaultFile>)
+
+    @Query("SELECT * FROM files WHERE id IN (:ids)")
+    protected abstract suspend fun filesNow(ids: List<String>): List<VaultFile>
+
+    @Query("DELETE FROM files WHERE id IN (:ids)")
+    protected abstract suspend fun leaveFiles(ids: List<String>)
+
+    @Query("DELETE FROM shredding WHERE id IN (:ids)")
+    protected abstract suspend fun release(ids: List<String>)
+
+    /** An album deleted meanwhile must not come back as one that isn't there. */
+    @Query("UPDATE files SET albumId = NULL WHERE id IN (:ids) AND albumId IS NOT NULL AND albumId NOT IN (SELECT id FROM albums)")
+    protected abstract suspend fun dropMissingAlbums(ids: List<String>)
+
+    @Query("SELECT * FROM shredding ORDER BY id LIMIT :limit")
+    abstract suspend fun next(limit: Int): List<ShreddingFile>
+
+    @Query("SELECT COUNT(*) FROM shredding")
+    abstract suspend fun count(): Int
+
+    /** Sets files aside, as they are in the index now. Returns how many there were. */
+    @androidx.room.Transaction
+    open suspend fun setAside(ids: List<String>): Int {
+        val rows = filesNow(ids)
+        hold(rows.map(::ShreddingFile))
+        leaveFiles(rows.map { it.id })
+        return rows.size
+    }
+
+    /** Puts files set aside back where they were. */
+    @androidx.room.Transaction
+    open suspend fun putBack(rows: List<ShreddingFile>) {
+        val ids = rows.map { it.file.id }
+        insertFiles(rows.map { it.file })
+        release(ids)
+        dropMissingAlbums(ids)
+    }
+}
+
 data class KindTotal(val kind: FileKind, val count: Int, val bytes: Long)
 
 /** A named group of files. Names live only inside the encrypted database. */
@@ -195,6 +266,13 @@ interface FileDao {
     /** A shredded file's look must go with it. */
     @Query("DELETE FROM embeddings WHERE id = :id")
     suspend fun deleteEmbedding(id: String)
+
+    /** Where the user stopped in it. */
+    @Query("DELETE FROM playback_positions WHERE id = :id")
+    suspend fun deletePosition(id: String)
+
+    @Query("DELETE FROM shredding WHERE id = :id")
+    suspend fun deleteSetAside(id: String)
 
     /** And what the search model saw in it. */
     @Query("DELETE FROM clip_embeddings WHERE id = :id")
@@ -315,16 +393,18 @@ fun likePattern(query: String): String =
     "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 @Database(
-    entities = [VaultFile::class, Album::class, FileEmbedding::class, ClipEmbedding::class, KeptSet::class],
-    version = 8,
+    entities = [VaultFile::class, Album::class, FileEmbedding::class, ClipEmbedding::class, KeptSet::class, ShreddingFile::class, PlaybackPosition::class],
+    version = 9,
     exportSchema = true,
-    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6), androidx.room.AutoMigration(from = 6, to = 7), androidx.room.AutoMigration(from = 7, to = 8)],
+    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6), androidx.room.AutoMigration(from = 6, to = 7), androidx.room.AutoMigration(from = 7, to = 8), androidx.room.AutoMigration(from = 8, to = 9)],
 )
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun files(): FileDao
     abstract fun albums(): AlbumDao
     abstract fun embeddings(): EmbeddingDao
     abstract fun keptSets(): KeptSetDao
+    abstract fun shredding(): ShreddingDao
+    abstract fun positions(): PlaybackPositionDao
 
     companion object {
         init {

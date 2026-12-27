@@ -226,7 +226,7 @@ class AutoLockTest {
             lateinit var gallery: com.shahaabapps.obscura.ui.gallery.GalleryViewModel
             instrumentation.runOnMainSync {
                 gallery = com.shahaabapps.obscura.ui.gallery.GalleryViewModel(
-                    session, entry.gallerySettings(), entry.exportManager(), entry.shareGrants(), autoLock, entry.shredder(),
+                    session, entry.gallerySettings(), entry.exportManager(), entry.shareGrants(), autoLock, entry.shredUndo(),
                 )
                 gallery.beginPicking() // Save copy opens the save picker
                 autoLock.onStop(FakeOwner)

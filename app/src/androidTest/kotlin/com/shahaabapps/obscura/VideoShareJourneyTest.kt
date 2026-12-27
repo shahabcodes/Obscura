@@ -24,7 +24,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -205,8 +204,7 @@ class VideoShareJourneyTest {
     private fun warningOpen() = compose.onAllNodesWithText("Share 1 file?").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     private fun openWarning() {
-        // In landscape the row sits below the picture, out of view until scrolled to.
-        compose.onNodeWithContentDescription("Share").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Share").performClick()
         compose.waitUntilAtLeastOneExists(hasText("Share 1 file?"), 5_000)
     }
 

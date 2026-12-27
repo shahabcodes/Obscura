@@ -109,6 +109,12 @@ fun ObscuraNavHost(
     session: VaultSession,
     navController: NavHostController = rememberNavController(),
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val undo = remember(context) {
+        dagger.hilt.android.EntryPointAccessors.fromApplication(
+            context.applicationContext, com.shahaabapps.obscura.vault.VaultEntryPoint::class.java,
+        ).shredUndo()
+    }
     val vaultState by session.state.collectAsStateWithLifecycle()
     // The lock screen is up over a vault that background work still holds open.
     val covered by session.covered.collectAsStateWithLifecycle()
@@ -199,7 +205,7 @@ fun ObscuraNavHost(
                 val state by home.state.collectAsStateWithLifecycle()
                 HomeScreen(
                     state = state,
-                    onLock = session::lock,
+                    onLock = undo::lockNow,
                     onOpen = { route ->
                         // The Photos tile opens the whole gallery, whatever filter was used last.
                         if (route == Routes.GALLERY) gallery.update { it.copy(filter = GalleryFilter.ALL) }
@@ -350,6 +356,19 @@ fun ObscuraNavHost(
                 onSelect = { navController.navigateToTab(it) },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+        }
+        // Over every vault screen, since a shred often closes the one it was asked for on. It
+        // names no file, only how many.
+        val shredding by undo.pending.collectAsStateWithLifecycle()
+        if (vaultState is VaultState.Unlocked && !covered && current != null && current !in Routes.lockedSafe) {
+            shredding?.let { pending ->
+                com.shahaabapps.obscura.ui.components.UndoBar(
+                    pending = pending,
+                    onUndo = { undo.undo(pending.id) },
+                    // At the top: the bottom belongs to the tab bar, the select bar and the player.
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
         }
     }
 }

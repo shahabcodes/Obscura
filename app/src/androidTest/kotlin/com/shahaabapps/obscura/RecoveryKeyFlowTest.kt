@@ -76,8 +76,8 @@ class RecoveryKeyFlowTest {
     fun createANewKeyAndProtectThePdf() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         waitForText("SEALED ON THIS PHONE")
-        compose.onNodeWithContentDescription("Security").performClick()
-        waitForText("VAULT HEALTH")
+        compose.onNodeWithContentDescription("Settings").performClick()
+        waitForText("Watching")
         compose.onNodeWithText("Create a new recovery key").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitForText("Obscura never stores your recovery key")
 

@@ -190,6 +190,13 @@ class VideoSwipeInterruptionTest {
             .sortedBy { it.positionInRoot.y }.map { it.text() }
     }
 
+    /** Up next lives in the More sheet. */
+    private fun openMore() {
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Details"), 5_000)
+        compose.waitForIdle()
+    }
+
     private fun dump() = texts().filter { it.text().endsWith(".mp4") || it.text().matches(Regex("\\d+:\\d\\d")) || it.text() == "Up next" }
         .sortedBy { it.positionInRoot.y }.joinToString { "${it.text()}@${it.positionInRoot.y.toInt()}" }
 
@@ -377,11 +384,13 @@ class VideoSwipeInterruptionTest {
         assertEquals("Shred must name the clip that is playing", "middle.mp4", shredWouldTake())
         // Up next is what comes after the clip playing: never the clip itself, and a row in it
         // plays the file it names.
+        openMore()
         val next = upNext()
         log("up next after arrival: $next")
         val problems = mutableListOf<String>()
         if ("middle.mp4" in next) problems += "Up next lists the video already playing: $next"
         for (row in next.filter { it != "middle.mp4" } + next.filter { it == "middle.mp4" }) {
+            if (texts().none { it.text() == "Details" }) openMore()
             val heading = texts().firstOrNull { it.text() == "Up next" } ?: break
             val node = texts().firstOrNull { it.text() == row && it.positionInRoot.y > heading.positionInRoot.y } ?: continue
             compose.onNode(SemanticsMatcher("up next $row") { it.id == node.id }, useUnmergedTree = true).performClick()
@@ -500,27 +509,6 @@ class VideoSwipeInterruptionTest {
         }
         Thread.sleep(1_200)
         log("after pinch-in (other finger first): ${describe()}")
-        showing("middle.mp4")
-    }
-
-    // ---- 4. a vertical scroll that starts on the picture ----
-
-    @Test
-    fun aVerticalScrollStartingOnThePictureScrollsThePage() {
-        play("middle.mp4")
-        rotate(landscape = true) // the page only overflows in landscape
-        compose.waitUntilAtLeastOneExists(hasTestTag("Video stage"), 15_000)
-        showing("middle.mp4")
-        val before = stage().positionOnScreen.y
-        // Up the page, with a little sideways drift as a thumb has.
-        realSwipe(dx = -90, dy = -500, ms = 400)
-        Thread.sleep(600)
-        val after = stage().positionOnScreen.y
-        log("vertical scroll moved the stage from $before to $after; ${describe()}")
-        assertTrue("the page should have scrolled (stage $before -> $after)", after < before - 50)
-        showing("middle.mp4")
-        realSwipe(dx = 90, dy = 500, ms = 400, from = stageCentreOnScreen())
-        Thread.sleep(600)
         showing("middle.mp4")
     }
 

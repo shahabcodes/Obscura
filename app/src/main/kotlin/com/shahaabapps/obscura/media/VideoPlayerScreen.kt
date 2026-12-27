@@ -1,7 +1,13 @@
 package com.shahaabapps.obscura.media
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import android.view.SurfaceView
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -14,15 +20,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
@@ -119,6 +121,10 @@ fun VideoPlayerScreen(
     }
     val factory = remember { viewModel.dataSourceFactory() } ?: return
     val player = rememberVaultPlayer(factory)
+    val positions = rememberPlaybackPositions()
+    // Where each video was left, read once and then kept up to date here.
+    val stoppedAt = remember { mutableMapOf<String, Long>() }
+    var resumedId by remember { mutableStateOf<String?>(null) }
     var started by remember { mutableStateOf(false) }
     val known = remember(library.videos) { library.videos.associateBy { it.id } }
     // The player's queue by file id, and where in it the user has got to. The queue is set once
@@ -141,11 +147,18 @@ fun VideoPlayerScreen(
             onBack()
             return@LaunchedEffect
         }
-        started = true
-        queue = ArrayList(ids)
-        player.setMediaItems(ids.map { mediaItem(known.getValue(it)) }, at, if (restoring) atMs else 0)
-        player.prepare()
-        if (!restoring || atPlaying) player.play()
+        val left = positions.all()
+        // The player may only be touched from the main thread, and reading the index leaves it.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            stoppedAt.putAll(left)
+            val resume = if (restoring) null else stoppedAt[atId]
+            if (resume != null) resumedId = atId
+            started = true
+            queue = ArrayList(ids)
+            player.setMediaItems(ids.map { mediaItem(known.getValue(it)) }, at, if (restoring) atMs else resume ?: 0)
+            player.prepare()
+            if (!restoring || atPlaying) player.play()
+        }
     }
     val playback = rememberPlaybackState(player)
     LaunchedEffect(playback.index, playback.positionMs, playback.isPlaying) {
@@ -154,11 +167,63 @@ fun VideoPlayerScreen(
         atMs = player.currentPosition.coerceAtLeast(0)
         atPlaying = player.playWhenReady
     }
+    // Where the user is, written down every few seconds, on every pause, and on leaving.
+    val writeDown = {
+        val id = player.currentMediaItem?.mediaId
+        val length = player.duration
+        if (started && id != null && length > 0) {
+            val at = if (player.playbackState == Player.STATE_ENDED) length else player.currentPosition
+            val keep = ResumeLogic.keep(at, length)
+            if (stoppedAt[id] != keep) {
+                if (keep == null) stoppedAt.remove(id) else stoppedAt[id] = keep
+                positions.save(id, keep)
+            }
+        }
+    }
+    LaunchedEffect(playback.mediaId, playback.isPlaying) {
+        writeDown()
+        while (playback.isPlaying) {
+            kotlinx.coroutines.delay(5_000)
+            writeDown()
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(player) {
+        // Moving on, by a swipe or by itself, leaves the old video where it was.
+        val listener = object : Player.Listener {
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                val id = old.mediaItem?.mediaId ?: return
+                if (id == new.mediaItem?.mediaId) return
+                val length = known[id]?.durationMs ?: return
+                val keep = if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) null else ResumeLogic.keep(old.positionMs, length)
+                if (stoppedAt[id] == keep) return
+                if (keep == null) stoppedAt.remove(id) else stoppedAt[id] = keep
+                positions.save(id, keep)
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            // Runs before the player itself is let go of, which was remembered first.
+            writeDown()
+            player.removeListener(listener)
+        }
+    }
+    /** Moves to another video in the queue, where it was left. */
+    val goTo = { index: Int ->
+        val id = player.getMediaItemAt(index).mediaId
+        val from = stoppedAt[id]
+        resumedId = id.takeIf { from != null }
+        player.seekTo(index, from ?: 0)
+        player.play()
+    }
     val current = (playback.mediaId ?: queue?.getOrNull(playback.index))?.let(known::get)
         ?: known[atId] ?: videos.firstOrNull() ?: return
     var scrubbing by remember { mutableStateOf<Float?>(null) }
     // Tap the picture to get everything else out of the way; tap again to bring it back.
     var chrome by rememberSaveable { mutableStateOf(true) }
+    // Counts every touch of a control, so the controls stay while they are being used.
+    var touches by remember { mutableStateOf(0) }
+    var more by rememberSaveable { mutableStateOf(false) }
+    var skipped by remember { mutableStateOf(0 to 0) }
     var confirmShred by remember { mutableStateOf<VaultFile?>(null) }
     var albumForId by rememberSaveable { mutableStateOf<String?>(null) }
     var sharingId by remember { mutableStateOf<String?>(null) }
@@ -206,8 +271,7 @@ fun VideoPlayerScreen(
                         // The user turned the page: the player follows.
                         rested = page
                         if (page != at && page < player.mediaItemCount) {
-                            player.seekTo(page, 0)
-                            player.play()
+                            goTo(page)
                         }
                     }
                     at != page && at < pager.pageCount -> {
@@ -232,133 +296,202 @@ fun VideoPlayerScreen(
         ) { page ->
             val file = known[pageIds[page]]
             if (page == playback.index && file != null) {
-                VideoStage(player, playback, aspect, file, viewModel, Modifier.fillMaxSize(), onZoomChanged = { zoomed = it }, onTap = onTap)
+                VideoStage(
+                    player, playback, aspect, file, viewModel, Modifier.fillMaxSize(),
+                    onZoomChanged = { zoomed = it },
+                    onSkip = { side ->
+                        player.seekTo(PlayerChrome.skipTo(player.currentPosition, side * PlayerChrome.SKIP_MS, player.duration))
+                        skipped = side to skipped.second + 1
+                    },
+                    onTap = onTap,
+                )
             } else if (file != null) {
                 Still(file, viewModel, Modifier.fillMaxSize())
             }
         }
     }
 
-    if (!chrome) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            stage(Modifier.fillMaxSize()) { chrome = true }
-        }
-        BackHandler { chrome = true }
-        return
+    // Out of the way by themselves while a video plays, unless something is being done with them.
+    // People who need longer to reach a control can ask Android for it, and it is honoured here.
+    val busy = scrubbing != null || more || makingGif || albumForId != null || sharingId != null || confirmShred != null
+    val timeouts = androidx.compose.ui.platform.LocalAccessibilityManager.current
+    LaunchedEffect(chrome, playback.isPlaying, busy, touches) {
+        val after = PlayerChrome.hideAfterMs ?: return@LaunchedEffect
+        if (!chrome || !playback.isPlaying || busy) return@LaunchedEffect
+        kotlinx.coroutines.delay(timeouts?.calculateRecommendedTimeoutMillis(after, containsIcons = true, containsText = true, containsControls = true) ?: after)
+        chrome = false
+    }
+    LaunchedEffect(resumedId) {
+        if (resumedId == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(8_000)
+        resumedId = null
     }
 
-    Column(
-        Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RoundIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack)
-            Spacer(Modifier.width(12.dp))
-            Text("VIDEOS", style = PrismType.label, color = Prism.Muted, modifier = Modifier.weight(1f))
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val wide = maxWidth > maxHeight
+        // One stage whether the controls are up or not, so showing them never disturbs the picture.
+        stage(Modifier.fillMaxSize()) { chrome = !chrome }
+        if (skipped.first != 0) SkipFlash(skipped.first, skipped.second) { skipped = 0 to skipped.second }
+        playback.error?.let {
             Text(
-                "DECRYPTING IN RAM",
-                style = PrismType.label,
-                color = Prism.Mint,
-                modifier = Modifier.clip(CircleShape).background(Prism.Surface).padding(horizontal = 10.dp, vertical = 6.dp),
+                it, style = PrismType.body, color = Prism.Orange,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp).padding(top = 120.dp),
             )
         }
 
-        val ratio = aspect ?: (16f / 9f)
-        stage(Modifier.fillMaxWidth().heightIn(max = 520.dp).aspectRatio(ratio.coerceIn(0.5f, 2.4f)).clip(RoundedCornerShape(26.dp))) { chrome = false }
-
-        playback.error?.let { Text(it, style = PrismType.body, color = Prism.Orange) }
-
-        Column {
-            Text(current.name, style = PrismType.heading, color = Prism.Paper, maxLines = 2)
-            Text(
-                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(current.takenAt)),
-                style = PrismType.body,
-                color = Prism.Paper,
-            )
-            Text(
-                listOfNotNull(current.durationMs?.let(::formatDuration), formatBytes(current.sizeBytes), current.width?.let { "${it}×${current.height}" }).joinToString(" · "),
-                style = PrismType.label,
-                color = Prism.Muted,
-            )
-        }
-
-        // A row of their own under the name, so the name keeps the full width.
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // The clip on screen, which leads the one playing while a page is still sliding in:
-            // a heart, an album or a share tapped mid-slide is meant for the clip arriving. Read
-            // again at the tap itself, since the page can turn before the screen is next drawn.
-            val onPageNow = { pageIds.getOrNull(pager.currentPage)?.let(known::get) ?: current }
-            val onPage = onPageNow()
-            RoundIconButton(
-                if (onPage.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                if (onPage.favorite) "Remove from favourites" else "Add to favourites",
-                { onPageNow().let { viewModel.setFavorite(it, !it.favorite) } },
-                content = if (onPage.favorite) Prism.Pink else Prism.Paper,
-            )
-            // Pinned like the GIF below: the player may move on while the sheet is open.
-            RoundIconButton(Icons.Outlined.Folder, "Album", { albumForId = onPageNow().id }, content = if (onPage.albumId != null) Prism.Sun else Prism.Paper)
-            RoundIconButton(Icons.Outlined.Share, "Share", { sharingId = onPageNow().id })
-            RoundIconButton(Icons.Outlined.ImageSearch, "Find similar", {
-                player.pause()
-                onSimilar(onPageNow().id)
-            })
-            RoundIconButton(Icons.Outlined.Gif, "Make a GIF", {
-                viewModel.dismissGif()
-                // Pinned here: the player moves on by itself, and the GIF must come from the clip
-                // and the moment the user was actually looking at. The playhead is read from the
-                // player rather than from the screen's state, which is a snapshot up to a quarter
-                // of a second old, so the GIF starts where the picture really stopped.
-                player.pause()
-                gifFromId = current.id
-                gifFromMs = player.currentPosition.coerceAtLeast(0)
-                makingGif = true
-            })
-            RoundIconButton(Icons.Outlined.DeleteForever, "Shred", { confirmShred = onPageNow() }, content = Prism.Orange)
-        }
-
-        Column {
-            val duration = playback.durationMs.coerceAtLeast(1)
-            Slider(
-                value = scrubbing ?: (playback.positionMs.toFloat() / duration),
-                onValueChange = { scrubbing = it },
-                onValueChangeFinished = {
-                    scrubbing?.let { player.seekTo((it * duration).toLong()) }
-                    scrubbing = null
-                },
-                colors = SliderDefaults.colors(thumbColor = Prism.Paper, activeTrackColor = Prism.Sun, inactiveTrackColor = Prism.SurfaceHigh),
-                modifier = Modifier.semantics { contentDescription = "Seek" },
-            )
-            Row {
-                Text(formatDuration(scrubbing?.let { (it * duration).toLong() } ?: playback.positionMs), style = PrismType.label, color = Prism.Muted)
-                Spacer(Modifier.weight(1f))
-                Text(formatDuration(playback.durationMs), style = PrismType.label, color = Prism.Muted)
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayerButton("Back 10 seconds", { player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Outlined.Replay10, null, tint = Prism.Paper) }
-            Box(
-                Modifier.size(64.dp).clip(CircleShape).background(Prism.Sun)
-                    .semantics { contentDescription = if (playback.isPlaying) "Pause" else "Play" },
-                contentAlignment = Alignment.Center,
+        if (chrome) {
+            Row(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Prism.Ink.copy(alpha = 0.85f), Color.Transparent)))
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { player.togglePlayback() }) {
-                    Icon(if (playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Prism.Ink, modifier = Modifier.size(32.dp))
+                RoundIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack, container = Prism.Ink.copy(alpha = 0.6f))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(current.name, style = PrismType.button, color = Prism.Paper, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(
+                        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(current.takenAt)),
+                        style = PrismType.label,
+                        color = Prism.Paper.copy(alpha = 0.8f),
+                    )
                 }
             }
-            PlayerButton("Forward 10 seconds", { player.seekTo(player.currentPosition + 10_000) }) { Icon(Icons.Outlined.Forward10, null, tint = Prism.Paper) }
-            Spacer(Modifier.weight(1f))
-            SpeedChips(playback.speed) { player.setPlaybackSpeed(it) }
-        }
 
-        val ids = queue.orEmpty()
-        val upNext = ids.drop(playback.index + 1).mapNotNull(known::get).take(3)
-        if (upNext.isNotEmpty()) {
-            Text("Up next", style = PrismType.heading, color = Prism.Paper)
-            upNext.forEach { file ->
-                UpNextRow(file, viewModel) {
-                    val at = (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == file.id }
-                    if (at != null) { player.seekTo(at, 0); player.play() }
+            // Kept above the middle, where a sideways swipe to the next video usually starts.
+            VolumeBar(
+                height = minOf(150.dp, maxHeight / 2 - 90.dp).coerceAtLeast(88.dp),
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                    .padding(top = if (wide) 8.dp else 72.dp, end = 12.dp),
+                onTouched = { touches++ },
+            )
+
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Prism.Ink.copy(alpha = 0.9f))))
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp),
+            ) {
+                if (resumedId == current.id) {
+                    ResumedNote(onStartOver = {
+                        resumedId = null
+                        player.seekTo(0)
+                    })
+                }
+                val duration = playback.durationMs.coerceAtLeast(1)
+                Slider(
+                    value = scrubbing ?: (playback.positionMs.toFloat() / duration),
+                    onValueChange = { scrubbing = it },
+                    onValueChangeFinished = {
+                        scrubbing?.let { player.seekTo((it * duration).toLong()) }
+                        scrubbing = null
+                    },
+                    colors = SliderDefaults.colors(thumbColor = Prism.Paper, activeTrackColor = Prism.Sun, inactiveTrackColor = Prism.Paper.copy(alpha = 0.3f)),
+                    modifier = Modifier.semantics { contentDescription = "Seek" },
+                )
+                Row {
+                    Text(formatDuration(scrubbing?.let { (it * duration).toLong() } ?: playback.positionMs), style = PrismType.label, color = Prism.Paper)
+                    Spacer(Modifier.weight(1f))
+                    Text(formatDuration(playback.durationMs), style = PrismType.label, color = Prism.Paper)
+                }
+                val transport: @Composable () -> Unit = {
+                    PlayerButton("Back 10 seconds", {
+                        touches++
+                        player.seekTo(PlayerChrome.skipTo(player.currentPosition, -PlayerChrome.SKIP_MS, player.duration))
+                    }) { Icon(Icons.Outlined.Replay10, null, tint = Prism.Paper) }
+                    Box(
+                        Modifier.size(64.dp).clip(CircleShape).background(Prism.Sun)
+                            .semantics { contentDescription = if (playback.wantsToPlay) "Pause" else "Play" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        IconButton(onClick = { player.togglePlayback() }) {
+                            Icon(if (playback.wantsToPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Prism.Ink, modifier = Modifier.size(32.dp))
+                        }
+                    }
+                    PlayerButton("Forward 10 seconds", {
+                        touches++
+                        player.seekTo(PlayerChrome.skipTo(player.currentPosition, PlayerChrome.SKIP_MS, player.duration))
+                    }) { Icon(Icons.Outlined.Forward10, null, tint = Prism.Paper) }
+                }
+                val over = Prism.Ink.copy(alpha = 0.6f)
+                val actions: @Composable () -> Unit = {
+                    // The clip on screen, which leads the one playing while a page is still sliding in:
+                    // a heart, an album or a share tapped mid-slide is meant for the clip arriving. Read
+                    // again at the tap itself, since the page can turn before the screen is next drawn.
+                    val onPageNow = { pageIds.getOrNull(pager.currentPage)?.let(known::get) ?: current }
+                    val onPage = onPageNow()
+                    RoundIconButton(
+                        if (onPage.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        if (onPage.favorite) "Remove from favourites" else "Add to favourites",
+                        { onPageNow().let { viewModel.setFavorite(it, !it.favorite) } },
+                        container = over, content = if (onPage.favorite) Prism.Pink else Prism.Paper,
+                    )
+                    // Pinned like the GIF below: the player may move on while the sheet is open.
+                    RoundIconButton(Icons.Outlined.Folder, "Album", { albumForId = onPageNow().id }, container = over, content = if (onPage.albumId != null) Prism.Sun else Prism.Paper)
+                    RoundIconButton(Icons.Outlined.Share, "Share", { sharingId = onPageNow().id }, container = over)
+                    RoundIconButton(Icons.Outlined.ImageSearch, "Find similar", {
+                        player.pause()
+                        onSimilar(onPageNow().id)
+                    }, container = over)
+                    RoundIconButton(Icons.Outlined.Gif, "Make a GIF", {
+                        viewModel.dismissGif()
+                        // Pinned here: the player moves on by itself, and the GIF must come from the clip
+                        // and the moment the user was actually looking at. The playhead is read from the
+                        // player rather than from the screen's state, which is a snapshot up to a quarter
+                        // of a second old, so the GIF starts where the picture really stopped.
+                        player.pause()
+                        gifFromId = current.id
+                        gifFromMs = player.currentPosition.coerceAtLeast(0)
+                        makingGif = true
+                    }, container = over)
+                    RoundIconButton(Icons.Outlined.DeleteForever, "Shred", { confirmShred = onPageNow() }, container = over, content = Prism.Orange)
+                    RoundIconButton(Icons.Outlined.MoreHoriz, "More", { more = true }, container = over)
+                }
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        transport()
+                        Spacer(Modifier.weight(1f))
+                        actions()
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally)) { transport() }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { actions() }
+                }
+            }
+        }
+    }
+
+    if (more) {
+        ModalBottomSheet(onDismissRequest = { more = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Prism.Surface) {
+            SensitiveWindow()
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column {
+                    Text("Details", style = PrismType.heading, color = Prism.Paper)
+                    Text(
+                        listOfNotNull(current.durationMs?.let(::formatDuration), formatBytes(current.sizeBytes), current.width?.let { "${it}×${current.height}" }).joinToString(" · "),
+                        style = PrismType.body,
+                        color = Prism.Muted,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Speed", style = PrismType.heading, color = Prism.Paper)
+                    SpeedChips(playback.speed) { player.setPlaybackSpeed(it) }
+                }
+                val upNext = queue.orEmpty().drop(playback.index + 1).mapNotNull(known::get).take(3)
+                if (upNext.isNotEmpty()) {
+                    Text("Up next", style = PrismType.heading, color = Prism.Paper)
+                    upNext.forEach { file ->
+                        UpNextRow(file, viewModel) {
+                            more = false
+                            (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == file.id }?.let(goTo)
+                        }
+                    }
                 }
             }
         }
@@ -516,6 +649,7 @@ private fun VideoStage(
     viewModel: LibraryViewModel,
     modifier: Modifier,
     onZoomChanged: (Boolean) -> Unit,
+    onSkip: (Int) -> Unit,
     onTap: () -> Unit,
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
@@ -542,8 +676,11 @@ private fun VideoStage(
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = {
-                        // Double tap is the quick way back to a plain, unzoomed picture.
-                        if (scale > 1f) {
+                        val side = PlayerChrome.skipSide(it.x, size.width)
+                        if (scale == 1f && side != 0) {
+                            onSkip(side)
+                        } else if (scale > 1f) {
+                            // Double tap is the quick way back to a plain, unzoomed picture.
                             scale = 1f
                             offset = Offset.Zero
                         } else {
@@ -591,7 +728,7 @@ private fun VideoStage(
         // rather than black. Over, not under: a SurfaceView shows through a hole cut in the
         // window, which hides anything drawn beneath it.
         if (!drawn) Still(file, viewModel, Modifier.fillMaxSize())
-        if (!playback.isPlaying) {
+        if (!playback.wantsToPlay) {
             Box(
                 Modifier.size(68.dp).clip(CircleShape).background(Prism.Ink.copy(alpha = 0.8f))
                     .clickable(role = Role.Button, onClickLabel = "Play") { player.togglePlayback() },
@@ -658,7 +795,7 @@ fun Player.toggleRepeat() {
  */
 fun Player.togglePlayback() {
     when {
-        isPlaying -> pause()
+        isPlaying || isAboutToPlay -> pause()
         playbackState == Player.STATE_ENDED -> {
             seekTo(currentMediaItemIndex, 0)
             play()

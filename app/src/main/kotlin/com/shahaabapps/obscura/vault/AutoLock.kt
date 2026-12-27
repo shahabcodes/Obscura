@@ -123,7 +123,9 @@ class AutoLock @Inject constructor(
     }
 
     private fun lockIfFree() {
-        if (lockPending && holds == 0 && (briefHolds == 0 || pendingFromScreen)) lockAndClear()
+        // Only a picker left holding counts as nothing running, just as in [requestLock]: work that
+        // finished while the picker was up must not leave the keys in memory behind it.
+        if (lockPending && holds == pickerHolds && (briefHolds == 0 || pendingFromScreen)) lockAndClear()
     }
 
     /** True while a lock was requested but is waiting for work to finish. */

@@ -260,7 +260,7 @@ fun RestoreScreen(onBack: () -> Unit, onRestored: () -> Unit, viewModel: BackupV
         when {
             state.running == BackupJob.RESTORE -> ProgressCard("RESTORING", state.progress, "Keep the drive connected. Your files stay encrypted the whole time.")
             state.outcome == BackupOutcome.Restored -> {
-                ResultCard(Prism.Mint, "VAULT RESTORED", "Unlock to continue", "Use your passphrase or recovery key. Then set up PIN and fingerprint unlock again in Security.")
+                ResultCard(Prism.Mint, "VAULT RESTORED", "Unlock to continue", "Use your passphrase or recovery key. Then set up PIN and fingerprint unlock again in Settings.")
                 PillButton("Unlock", onClick = {
                     viewModel.dismiss()
                     onRestored()

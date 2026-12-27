@@ -1,8 +1,12 @@
 package com.shahaabapps.obscura.ui.organize
 
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import com.shahaabapps.obscura.ui.gallery.dragToSelect
+import com.shahaabapps.obscura.ui.gallery.SelectionHeader
+import com.shahaabapps.obscura.ui.gallery.FileSelectionViewModel
+import com.shahaabapps.obscura.ui.gallery.FileSelectionBar
 import androidx.compose.ui.semantics.selected
-import com.shahaabapps.obscura.media.SplitPickBar
-import com.shahaabapps.obscura.media.pickForSplit
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -179,24 +183,40 @@ fun AlbumEditor(initialName: String, initialColor: Long, action: String, onSubmi
 }
 
 @Composable
-fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile, List<VaultFile>) -> Unit, onSplit: (List<String>) -> Unit = {}, viewModel: AlbumsViewModel = hiltViewModel()) {
+fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile, List<VaultFile>) -> Unit, onSplit: (List<String>) -> Unit = {}, viewModel: AlbumsViewModel = hiltViewModel(), selection: FileSelectionViewModel = hiltViewModel()) {
     val album by remember(id) { viewModel.album(id) }.collectAsState(initial = null)
     val files by remember(id) { viewModel.filesIn(id) }.collectAsState(initial = emptyList())
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val pick = com.shahaabapps.obscura.media.rememberSplitPick()
+    val selected by selection.ids.collectAsStateWithLifecycle()
+    val ids = remember(files) { files.map { it.id } }
+    // Only what is still here counts, as in the gallery.
+    val chosen = remember(files, selected) { files.count { it.id in selected } }
+    val selecting = chosen > 0
+    val gridState = rememberLazyGridState()
 
     Box(Modifier.fillMaxSize().background(Prism.Ink)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    // Fixed above the list while selecting, so the count and Stop are there however far down.
+    if (selecting) Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+        SelectionHeader(
+            count = chosen,
+            allSelected = ids.isNotEmpty() && selected.containsAll(ids),
+            onClose = selection::clear,
+            onSelectAll = { selection.set(if (selected.containsAll(ids)) emptySet() else ids.toSet()) },
+        )
+    }
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(3),
-        modifier = Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding(),
-        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (pick.picking) 110.dp else 16.dp),
+        modifier = Modifier.weight(1f).fillMaxWidth().dragToSelect(gridState, selecting, ids, selected, selection::set),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!selecting) Row(verticalAlignment = Alignment.CenterVertically) {
                     RoundIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -226,20 +246,26 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onOpenFile: (VaultFile, List<Vau
                     modifier = Modifier.aspectRatio(1f)
                         .semantics {
                             contentDescription = "${GalleryLogic.typeLabel(file)}, ${file.name}"
-                            if (pick.picking) selected = file.id in pick.ids
+                            if (selecting) this.selected = file.id in selected
                         }
-                        .pickForSplit(file, pick) { onOpenFile(file, files) },
-                    selected = if (pick.picking) file.id in pick.ids else null,
+                        .clickable(role = if (selecting) Role.Checkbox else Role.Button) { if (selecting) selection.toggle(file.id) else onOpenFile(file, files) }
+                        .semantics { onLongClick("Select") { selection.toggle(file.id); true } },
+                    selected = if (selecting) file.id in selected else null,
                 )
             } else {
                 Box(
-                    Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(Prism.Surface).clickable(role = Role.Button) { onOpenFile(file, files) }.padding(8.dp),
+                    Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(if (selecting && file.id in selected) Prism.Sun else Prism.Surface)
+                        .semantics { if (selecting) this.selected = file.id in selected }
+                        .clickable(role = if (selecting) Role.Checkbox else Role.Button) { if (selecting) selection.toggle(file.id) else onOpenFile(file, files) }
+                        .semantics { onLongClick("Select") { selection.toggle(file.id); true } }
+                        .padding(8.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(file.name, style = PrismType.label, color = Prism.Paper, maxLines = 3) }
+                ) { Text(file.name, style = PrismType.label, color = if (selecting && file.id in selected) Prism.Ink else Prism.Paper, maxLines = 3) }
             }
         }
     }
-    SplitPickBar(pick, files, onSplit, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+    FileSelectionBar(selection, files, onSplit)
+    }
     }
 
     if (confirmDelete) {

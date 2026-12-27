@@ -53,7 +53,7 @@ class LibraryViewModel @Inject constructor(
     private val autoLock: com.shahaabapps.obscura.vault.AutoLock,
     private val gallerySettings: GallerySettingsStore,
     private val shareGrants: com.shahaabapps.obscura.export.ShareGrants,
-    private val shredder: com.shahaabapps.obscura.vault.Shredder,
+    private val shredder: com.shahaabapps.obscura.vault.ShredUndo,
 ) : ViewModel() {
 
     private val _gif = kotlinx.coroutines.flow.MutableStateFlow(GifMaking())

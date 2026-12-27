@@ -134,12 +134,12 @@ object RecoveryKeyPdf {
     private val ADVICE = listOf(
         "Print this page and store it somewhere only you can reach, such as a safe or a locked drawer. Don't keep it on the phone that holds the vault.",
         "Anyone who has this key and your phone or a backup of your vault can open it. Never share it or photograph it.",
-        "Obscura can't show this key again. If it's lost, create a new one in Security, Recovery key. The old key then stops working.",
+        "Obscura can't show this key again. If it's lost, create a new one in Settings, Your vault. The old key then stops working.",
         "Keep the PDF password separate from this page, and never use your vault passphrase for it.",
     )
 
     private const val HOW_TO = "On Obscura's lock screen, tap \"Forgot? Use recovery key\" and type the 8 groups of 4 characters. " +
-        "Dashes and spaces are optional, and O and 0, I and 1 are treated the same. Then choose a new passphrase in Security."
+        "Dashes and spaces are optional, and O and 0, I and 1 are treated the same. Then choose a new passphrase in Settings."
 
     private fun StringBuilder.text(font: String, size: Double, x: Double, y: Double, color: String, value: String) {
         append("BT $color rg /$font ${fmt(size)} Tf ${fmt(x)} ${fmt(y)} Td (${escape(value)}) Tj ET\n")

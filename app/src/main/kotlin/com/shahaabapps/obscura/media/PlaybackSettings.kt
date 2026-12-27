@@ -34,6 +34,17 @@ class PlaybackSettings @Inject constructor(@ApplicationContext context: Context)
         _volume.value = next
         prefs.edit().putFloat("volume", next).apply()
     }
+
+    /** Silences the app, or brings back the volume it had before it was silenced. */
+    fun toggleMute() {
+        val now = _volume.value
+        if (now > 0f) {
+            prefs.edit().putFloat("beforeMute", now).apply()
+            setVolume(0f)
+        } else {
+            setVolume(VolumeCurve.level(prefs.getFloat("beforeMute", 1f)).takeIf { it > 0f } ?: 1f)
+        }
+    }
 }
 
 object VolumeCurve {
@@ -50,13 +61,18 @@ object VolumeCurve {
     fun percent(level: Float): Int = Math.round(level(level) * 100)
 }
 
+@Composable
+fun rememberPlaybackSettings(): PlaybackSettings {
+    val context = LocalContext.current
+    return remember(context) {
+        EntryPointAccessors.fromApplication(context.applicationContext, VaultEntryPoint::class.java).playbackSettings()
+    }
+}
+
 /** The gain every player should apply, following the setting as it changes. */
 @Composable
 fun rememberAppGain(): State<Float> {
-    val context = LocalContext.current
-    val settings = remember(context) {
-        EntryPointAccessors.fromApplication(context.applicationContext, VaultEntryPoint::class.java).playbackSettings()
-    }
+    val settings = rememberPlaybackSettings()
     val level = settings.volume.collectAsState()
     return remember(level) { androidx.compose.runtime.derivedStateOf { VolumeCurve.gain(level.value) } }
 }

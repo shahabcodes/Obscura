@@ -78,8 +78,8 @@ class DecoyHidesTheExportTest {
     private fun openSecurity() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 20_000)
-        compose.onNodeWithContentDescription("Security").performClick()
-        compose.waitUntilAtLeastOneExists(hasText("VAULT HEALTH"), 20_000)
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Watching"), 20_000)
     }
 
     /**

@@ -1,8 +1,12 @@
 package com.shahaabapps.obscura
 
+import org.junit.Assert.assertTrue
 import android.content.Context
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -63,13 +67,13 @@ class SplitPickJourneyTest {
 
     private fun hold(desc: String) {
         compose.waitUntilAtLeastOneExists(hasContentDescription(desc), 20_000)
-        compose.onNodeWithContentDescription(desc).performTouchInput { longClick() }
+        compose.onAllNodes(hasContentDescription(desc))[0].performTouchInput { longClick() }
         compose.waitForIdle()
     }
 
     private fun tap(desc: String) {
         compose.waitUntilAtLeastOneExists(hasContentDescription(desc), 20_000)
-        compose.onNodeWithContentDescription(desc).performClick()
+        compose.onAllNodes(hasContentDescription(desc))[0].performClick()
         compose.waitForIdle()
     }
 
@@ -105,5 +109,77 @@ class SplitPickJourneyTest {
         compose.onNodeWithText("Split").performClick()
         compose.waitUntil(15_000) { panes("Photo") == 2 }
         assertEquals(0, panes("Video"))
+    }
+
+    @Test
+    fun searchResults_aPickFilteredOffTheScreenNoLongerCounts() {
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasSetTextAction(), 10_000)
+        compose.onNode(hasSetTextAction()).performTextInput("jpg")
+        hold("photo, p0.jpg")
+        compose.waitUntilAtLeastOneExists(hasText("1 selected"), 5_000)
+        compose.onNodeWithText("Videos").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("selected", substring = true)).fetchSemanticsNodes().isEmpty() }
+        compose.onAllNodes(hasText("Shred")).assertCountEquals(0)
+    }
+
+    @Test
+    fun searchResults_theBarSitsJustAboveTheTabsOncePickingStarts() {
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasSetTextAction(), 10_000)
+        compose.onNode(hasSetTextAction()).performTextInput("jpg")
+        hold("photo, p0.jpg")
+        compose.waitUntilAtLeastOneExists(hasText("Shred"), 5_000)
+        Thread.sleep(1_500) // the keyboard sliding away
+        val bar = compose.onNodeWithText("Shred").fetchSemanticsNode().boundsInRoot
+        val tabs = compose.onNodeWithContentDescription("Home").fetchSemanticsNode().boundsInRoot
+        val gap = (tabs.top - bar.bottom) / InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        assertTrue("gap between the bar and the tabs is $gap dp", gap in 0f..60f)
+    }
+
+    private fun names() = runBlocking { entry.session().openVault!!.database.files().all().map { it.name }.toSet() }
+
+    private fun shredSelected() {
+        compose.onNodeWithText("Shred").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("You have 10 seconds to undo", substring = true), 5_000)
+        compose.onNode(hasText("Shred") and hasAnyAncestor(isDialog())).performClick()
+    }
+
+    @Test
+    fun anAlbum_offersTheGallerysActions_andAShredThereCanBeUndone() {
+        runBlocking { listOf("p0", "p1").forEach { entry.session().openVault!!.database.files().setFavorite(ids.getValue(it), true) } }
+        compose.onNodeWithContentDescription("Albums").performClick()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Album Favourites", substring = true), 20_000)
+        compose.onNodeWithContentDescription("Album Favourites", substring = true).performClick()
+        hold("JPG, p1.jpg")
+        compose.waitUntilAtLeastOneExists(hasText("1 selected"), 5_000)
+        listOf("Share", "Save copy", "Album", "Unfavourite", "Split", "Shred").forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText("Select all").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("2 selected"), 5_000)
+        shredSelected()
+        compose.waitUntilAtLeastOneExists(hasText("2 files shredded"), 10_000)
+        assertEquals(setOf("p2.jpg", "vA.mp4"), names())
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(10_000) { names().size == 4 }
+        compose.waitUntilAtLeastOneExists(hasContentDescription("JPG, p1.jpg"), 10_000)
+        compose.onAllNodes(hasText("Undo")).assertCountEquals(0)
+    }
+
+    @Test
+    fun searchResults_canBeFavourited_andTheSelectionDoesNotOutliveALock() {
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasSetTextAction(), 10_000)
+        compose.onNode(hasSetTextAction()).performTextInput("jpg")
+        hold("photo, p0.jpg")
+        compose.onNodeWithText("Favourite").performClick()
+        compose.waitUntil(5_000) { runBlocking { entry.session().openVault!!.database.files().get(ids.getValue("p0"))!!.favorite } }
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { entry.session().lock() }
+        compose.waitUntilAtLeastOneExists(hasText("Unlock"), 20_000)
+        compose.onNode(hasSetTextAction()).performTextInput(VideoLengthFixture.PASSPHRASE)
+        compose.onNodeWithText("Unlock").performClick()
+        // Back on Search, where the lock interrupted, with nothing picked and nothing typed.
+        compose.waitUntilAtLeastOneExists(hasText("Search runs inside", substring = true), 30_000)
+        compose.onAllNodes(hasText("selected", substring = true)).assertCountEquals(0)
     }
 }

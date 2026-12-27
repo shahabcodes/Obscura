@@ -44,6 +44,15 @@ class SearchViewModel @Inject constructor(private val session: VaultSession) : V
     val query = MutableStateFlow("")
     val kind = MutableStateFlow(SearchKind.ALL)
 
+    init {
+        // What was searched for goes with the lock, however this screen is brought back: the
+        // next vault opened may be the decoy.
+        viewModelScope.launch {
+            combine(session.state, session.covered) { state, covered -> covered || state !is VaultState.Unlocked }
+                .collect { gone -> if (gone) { query.value = ""; kind.value = SearchKind.ALL } }
+        }
+    }
+
     val results: StateFlow<SearchResults> = combine(query.debounce(150), kind, session.state) { q, k, s -> Triple(q, k, s) }
         .flatMapLatest { (q, k, s) ->
             val vault = (s as? VaultState.Unlocked)?.vault

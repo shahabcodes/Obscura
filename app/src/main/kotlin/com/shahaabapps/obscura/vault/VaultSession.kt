@@ -535,7 +535,7 @@ class VaultSession @Inject constructor(
                 openOrUncover(keys, if (decoy) decoyStore else store, decoy)
                 UnlockResult.Success
             } catch (e: DeviceKeyLostException) {
-                UnlockResult.Failed("PIN unlock was reset on this phone. Use your passphrase, then set a new PIN in Security.")
+                UnlockResult.Failed("PIN unlock was reset on this phone. Use your passphrase, then set a new PIN in Settings.")
             } catch (e: Exception) {
                 UnlockResult.Failed("The vault could not be opened: ${e.message}")
             } finally {

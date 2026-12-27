@@ -15,9 +15,13 @@ class ObscuraApplication : Application() {
     @Inject
     lateinit var panicLock: PanicLock
 
+    @Inject
+    lateinit var shredUndo: com.shahaabapps.obscura.vault.ShredUndo
+
     override fun onCreate() {
         super.onCreate()
         autoLock.start()
         panicLock.start()
+        shredUndo.start()
     }
 }

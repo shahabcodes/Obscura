@@ -49,7 +49,7 @@ class DuplicatesShredLockTest {
             }
         }
         lateinit var vm: DuplicatesViewModel
-        instrumentation.runOnMainSync { vm = DuplicatesViewModel(session, fixture.entry.shredder()) }
+        instrumentation.runOnMainSync { vm = DuplicatesViewModel(session, fixture.entry.shredUndo()) }
         val end = System.currentTimeMillis() + 30_000
         while (vm.ui.value !is DuplicatesUi.Results && System.currentTimeMillis() < end) Thread.sleep(50)
         val results = vm.ui.value as DuplicatesUi.Results
@@ -66,6 +66,9 @@ class DuplicatesShredLockTest {
         assertTrue(session.state.value is VaultState.Locked)
         runBlocking { session.unlockWithPassphrase(VideoLengthFixture.PASSPHRASE.toCharArray()) }
         val vault = session.openVault!!
+        // What had been taken when the lock came is destroyed on unlocking.
+        while (runBlocking { vault.database.shredding().count() } > 0 && System.currentTimeMillis() < end) Thread.sleep(50)
+        Thread.sleep(300)
         val rows = runBlocking { vault.database.files().count() }
         val blobs = vault.store.blobDir.walkTopDown().count(File::isFile)
         assertEquals("every blob still has its row (no orphans)", rows, blobs)

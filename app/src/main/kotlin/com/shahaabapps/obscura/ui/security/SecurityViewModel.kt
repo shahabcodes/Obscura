@@ -35,23 +35,47 @@ data class SecurityState(
     val isDecoy: Boolean = false,
     val hasDecoy: Boolean = false,
     val lastBackupAt: Long? = null,
+    /** Whole days since then, as of when the screen was last refreshed. */
+    val daysSinceBackup: Long? = null,
     val message: String? = null,
     val version: String = BuildConfig.VERSION_NAME,
 ) {
-    /** A rough 0–100 picture of how well the vault is protected, for the health card. */
+    /** The next thing worth doing to protect the vault, most important first. */
+    enum class NextStep { BACK_UP, LOCK_SOONER, PANIC_LOCK, QUICK_UNLOCK }
+
+    val backupIsRecent: Boolean get() = daysSinceBackup != null && daysSinceBackup <= BACKUP_DAYS
+
+    val nextStep: NextStep?
+        get() = when {
+            !backupIsRecent -> NextStep.BACK_UP
+            autoLockMs > 30_000 -> NextStep.LOCK_SOONER
+            panicAvailable && !panicLock -> NextStep.PANIC_LOCK
+            !fingerprintOn && !pinOn -> NextStep.QUICK_UNLOCK
+            else -> null
+        }
+
+    /**
+     * A rough 0–100 picture of how well the vault is protected, for the health card. It reaches
+     * 100 exactly when there is no [nextStep] left.
+     */
     val score: Int
         get() {
-            var s = 65
+            var s = 60
+            if (backupIsRecent) s += 10
             if (fingerprintOn || pinOn) s += 5
-            if (panicLock && panicAvailable) s += 5
+            // A phone without the sensor isn't marked down for it.
+            if (panicLock || !panicAvailable) s += 5
             s += when {
-                autoLockMs == 0L -> 20
-                autoLockMs <= 30_000 -> 15
+                autoLockMs <= 30_000 -> 20
                 autoLockMs <= 60_000 -> 10
                 else -> 0
             }
-            return s.coerceAtMost(100)
+            return s
         }
+
+    companion object {
+        const val BACKUP_DAYS = 30L
+    }
 }
 
 data class PassphraseChange(
@@ -95,6 +119,7 @@ class SecurityViewModel @Inject constructor(
     private val panic: PanicLock,
     private val backups: BackupManager,
     private val playback: PlaybackSettings,
+    private val shredUndo: com.shahaabapps.obscura.vault.ShredUndo,
 ) : ViewModel() {
 
     /** The app's own volume, 0 to 1, on top of the phone's. */
@@ -113,6 +138,7 @@ class SecurityViewModel @Inject constructor(
 
     private fun load(): SecurityState {
         val decoyOpen = session.openVault?.isDecoy == true
+        val backedUp = backups.lastBackupAt()
         return SecurityState(
             fingerprintAvailable = canUseStrongBiometric(context) && !decoyOpen,
             fingerprintOn = session.isBiometricEnrolled(),
@@ -123,7 +149,8 @@ class SecurityViewModel @Inject constructor(
             wipeAfterTen = settings.wipeAfterTen,
             isDecoy = decoyOpen,
             hasDecoy = session.hasDecoy(),
-            lastBackupAt = backups.lastBackupAt(),
+            lastBackupAt = backedUp,
+            daysSinceBackup = backedUp?.let { ((System.currentTimeMillis() - it) / 86_400_000L).coerceAtLeast(0) },
         )
     }
 
@@ -221,7 +248,7 @@ class SecurityViewModel @Inject constructor(
         }
     }
 
-    fun lockNow() = session.lock()
+    fun lockNow() = shredUndo.lockNow()
 
     fun showMessage(text: String?) = _state.update { it.copy(message = text) }
 

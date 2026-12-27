@@ -682,13 +682,13 @@ private fun dayOf(millis: Long): String = dayFormat.format(Date(millis))
 enum class BulkAction { SHARE, EXPORT, SHRED }
 
 @Composable
-private fun SelectionHeader(count: Int, allSelected: Boolean, onClose: () -> Unit, onSelectAll: () -> Unit) {
+internal fun SelectionHeader(count: Int, allSelected: Boolean, onClose: () -> Unit, onSelectAll: () -> Unit, hint: String = "TAP, OR DRAG ACROSS TILES") {
     Row(verticalAlignment = Alignment.CenterVertically) {
         RoundIconButton(Icons.Outlined.Close, "Stop selecting", onClose)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(if (count == 0) "Select items" else "%,d selected".format(count), style = PrismType.title, color = Prism.Paper)
-            Text("TAP, OR DRAG ACROSS TILES", style = PrismType.label, color = Prism.Muted)
+            Text(hint, style = PrismType.label, color = Prism.Muted)
         }
         Surface(onClick = onSelectAll, shape = CircleShape, color = Prism.Paper, contentColor = Prism.Ink, modifier = Modifier.height(44.dp)) {
             Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
@@ -699,7 +699,7 @@ private fun SelectionHeader(count: Int, allSelected: Boolean, onClose: () -> Uni
 }
 
 @Composable
-private fun SelectionActions(
+internal fun SelectionActions(
     enabled: Boolean,
     allFavourite: Boolean,
     onShare: () -> Unit,
@@ -752,7 +752,7 @@ internal fun BulkConfirm(action: BulkAction, count: Int, onConfirm: () -> Unit, 
         )
         BulkAction.SHRED -> Triple(
             "Shred $files?",
-            "Their keys are destroyed, so they can't be recovered. Copies on a backup drive are removed at the next backup.",
+            "You have 10 seconds to undo. Then their keys are destroyed and they can't be recovered. Locking ends the 10 seconds early. Copies on a backup drive are removed at the next backup.",
             "Shred",
         )
     }

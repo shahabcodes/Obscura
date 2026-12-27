@@ -256,7 +256,7 @@ fun ShredDialog(file: VaultFile, onDismiss: () -> Unit, onConfirm: () -> Unit) {
         text = {
             SensitiveWindow()
             Text(
-                "\"${file.name}\" will be removed from the vault for good. Its key is destroyed, so the encrypted data can never be recovered. There is no trash.",
+                "\"${file.name}\" will be removed from the vault. You have 10 seconds to undo; then its key is destroyed and it can never be recovered. Locking ends the 10 seconds early.",
                 style = PrismType.body,
                 color = Prism.Muted,
             )

@@ -87,7 +87,7 @@ class GifsAndDeleteTest {
         // Put the database back how the previous version left it: GIFs counted as photos.
         vault.database.openHelper.writableDatabase.apply {
             execSQL("UPDATE files SET kind = 'PHOTO' WHERE mimeType = 'image/gif'")
-            execSQL("PRAGMA user_version = 3")
+            takeBackTo(3)
         }
         entry.session().lock()
 

@@ -153,8 +153,8 @@ class OrganizeFlowTest {
 
     @Test
     fun securitySettingsApply() {
-        compose.onNodeWithContentDescription("Security").performClick()
-        compose.waitUntilAtLeastOneExists(hasText("VAULT HEALTH"), 5_000)
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Watching"), 5_000)
 
         compose.onNodeWithText("1 min").performScrollTo().performClick()
         compose.waitUntil(3_000) { entry.autoLock().delayMs == 60_000L }

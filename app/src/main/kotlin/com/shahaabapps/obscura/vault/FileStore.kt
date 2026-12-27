@@ -97,6 +97,8 @@ class FileStore(
         dao.delete(file.id)
         dao.deleteEmbedding(file.id)
         dao.deleteClipEmbedding(file.id)
+        dao.deletePosition(file.id)
+        dao.deleteSetAside(file.id)
     }
 
     /** Deletes the sealed contents of a file already gone from the index. */

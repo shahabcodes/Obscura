@@ -1,11 +1,19 @@
 package com.shahaabapps.obscura.ui.organize
 
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.WindowInsets
+import com.shahaabapps.obscura.ui.gallery.selectFile
+import com.shahaabapps.obscura.ui.gallery.SelectionHeader
+import com.shahaabapps.obscura.ui.gallery.FileSelectionViewModel
+import com.shahaabapps.obscura.ui.gallery.FileSelectionBar
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.selected
-import com.shahaabapps.obscura.media.SplitPick
-import com.shahaabapps.obscura.media.SplitPickBar
-import com.shahaabapps.obscura.media.pickForSplit
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -75,6 +83,7 @@ fun SearchScreen(
     onSplit: (List<String>) -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel(),
     photos: PhotoSearchViewModel = hiltViewModel(),
+    selection: FileSelectionViewModel = hiltViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val kind by viewModel.kind.collectAsStateWithLifecycle()
@@ -100,14 +109,32 @@ fun SearchScreen(
     }
     val pictures = kind.kinds == null || FileKind.PHOTO in kind.kinds!! || FileKind.VIDEO in kind.kinds!!
     val shownLooks = if (!pictures || looks.query != query) emptyList() else looks.files.filter { kind.kinds == null || it.kind in kind.kinds!! }
-    val pick = com.shahaabapps.obscura.media.rememberSplitPick()
+    val picked by selection.ids.collectAsStateWithLifecycle()
     // Everything on screen a pick could be among: photo matches first, then names.
     val onScreen = remember(shownLooks, results.files) { (shownLooks + results.files).distinctBy { it.id } }
+    // Picks the filter or a new search has taken off the screen don't count and are never acted
+    // on; with none left in view, a tap opens a file again.
+    val chosen = remember(onScreen, picked) { onScreen.count { it.id in picked } }
+    val selecting = chosen > 0
+    // The keyboard would leave no room for the results being picked from.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(selecting) { if (selecting) focus.clearFocus() }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
-        Text("Search", style = PrismType.title, color = Prism.Paper)
+        if (selecting) {
+            val ids = onScreen.map { it.id }.toSet()
+            SelectionHeader(
+                count = chosen,
+                allSelected = ids.isNotEmpty() && picked.containsAll(ids),
+                onClose = selection::clear,
+                onSelectAll = { selection.set(if (picked.containsAll(ids)) emptySet() else ids) },
+                hint = "TAP MORE TO ADD THEM",
+            )
+        } else {
+            Text("Search", style = PrismType.title, color = Prism.Paper)
+        }
         Spacer(Modifier.height(12.dp))
         SecretField(
             label = "Search the vault",
@@ -142,7 +169,7 @@ fun SearchScreen(
             query.isBlank() -> Hint("Search runs inside the encrypted index on this phone. Type a name, or describe what's in a photo or video. Nothing is sent anywhere.")
             results.searched && results.files.isEmpty() && shownLooks.isEmpty() && !(pictures && typing && (scan.running || looks.query != query)) ->
                 EmptyState("No matches.", Modifier.padding(top = 12.dp), text = "Nothing sealed matches \"${query.trim()}\".")
-            else -> LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
+            else -> LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 200.dp else 120.dp)) {
                 if (pictures && typing) {
                     item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, query, photos) }
                     item(key = "looks-options") { LooksOptions(order, top, photos) }
@@ -150,15 +177,15 @@ fun SearchScreen(
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             row.forEach { file ->
                                 Box(
-                                    Modifier.weight(1f).pickForSplit(file, pick) { onOpen(file, shownLooks) }
+                                    Modifier.weight(1f).selectFile(file, selection, selecting) { onOpen(file, shownLooks) }
                                         .semantics {
                                             contentDescription = "${file.kind.name.lowercase()}, ${file.name}"
-                                            if (pick.picking) selected = file.id in pick.ids
+                                            if (selecting) selected = file.id in picked
                                         },
                                 ) {
                                     MediaTile(
                                         file, photos::thumbnail, badge = badgeFor(file), radius = 12, modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                                        selected = if (pick.picking) file.id in pick.ids else null,
+                                        selected = if (selecting) file.id in picked else null,
                                     )
                                 }
                             }
@@ -175,13 +202,15 @@ fun SearchScreen(
                             modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
                         )
                     }
-                    items(results.files, key = { it.id }) { file -> ResultRow(file, viewModel, pick) { onOpen(file, null) } }
+                    items(results.files, key = { it.id }) { file -> ResultRow(file, viewModel, selection, if (selecting) file.id in picked else null) { onOpen(file, null) } }
                 }
             }
         }
     }
     // Above the tab bar.
-    SplitPickBar(pick, onScreen, onSplit, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
+    FileSelectionBar(selection, onScreen, onSplit, Modifier.align(Alignment.BottomCenter)
+        // Above the tab bar, or right above the keyboard while that is up.
+        .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.navigationBars.add(WindowInsets(bottom = 88.dp)))))
     }
 }
 
@@ -273,20 +302,19 @@ private fun badgeFor(file: VaultFile): String? = when (file.kind) {
 }
 
 @Composable
-private fun ResultRow(file: VaultFile, viewModel: SearchViewModel, pick: SplitPick, onClick: () -> Unit) {
-    val picked = pick.picking && file.id in pick.ids
+private fun ResultRow(file: VaultFile, viewModel: SearchViewModel, selection: FileSelectionViewModel, picked: Boolean?, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (picked) Prism.Surface else Color.Transparent)
-            .pickForSplit(file, pick, onClick)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (picked == true) Prism.Surface else Color.Transparent)
+            .selectFile(file, selection, selecting = picked != null, onOpen = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = "${file.kind.name.lowercase()}, ${file.name}"
-                if (pick.picking && SplitPick.canPick(file)) selected = picked
+                if (picked != null) selected = picked
             }
             .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (file.kind == FileKind.PHOTO || file.kind == FileKind.VIDEO) {
-            MediaTile(file, viewModel::thumbnail, badge = null, radius = 12, modifier = Modifier.size(52.dp), selected = if (pick.picking && SplitPick.canPick(file)) picked else null)
+            MediaTile(file, viewModel::thumbnail, badge = null, radius = 12, modifier = Modifier.size(52.dp), selected = picked)
         } else {
             val color = if (file.kind == FileKind.AUDIO) Prism.Mint else Prism.Orange
             Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(color), contentAlignment = Alignment.Center) {

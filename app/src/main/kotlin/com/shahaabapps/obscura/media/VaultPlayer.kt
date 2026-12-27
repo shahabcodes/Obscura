@@ -118,6 +118,8 @@ fun mediaItem(file: VaultFile): MediaItem =
 /** Snapshot of the player for the UI, refreshed a few times a second while playing. */
 data class PlaybackState(
     val isPlaying: Boolean = false,
+    /** Playing, or about to: a seek stops the picture for a moment without the user pausing. */
+    val wantsToPlay: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val index: Int = 0,
@@ -131,11 +133,15 @@ data class PlaybackState(
     val ended: Boolean = false,
 )
 
+/** Told to play, and only waiting for the file to be read. */
+val Player.isAboutToPlay: Boolean get() = playWhenReady && playbackState == Player.STATE_BUFFERING
+
 @Composable
 fun rememberPlaybackState(player: Player): PlaybackState {
     var state by remember(player) { mutableStateOf(PlaybackState()) }
     fun snapshot() = PlaybackState(
         isPlaying = player.isPlaying,
+        wantsToPlay = player.isPlaying || player.isAboutToPlay,
         positionMs = player.currentPosition.coerceAtLeast(0),
         durationMs = player.duration.takeIf { it > 0 } ?: 0,
         index = player.currentMediaItemIndex,

@@ -272,35 +272,6 @@ class VideoPagerJourneyTest {
         assertPlayingPageIsTheVisibleOne("clip ended under a held finger, which then let go short")
     }
 
-    /**
-     * Up next tapped while the page is still springing back from a short drag: the player moves,
-     * the pages are mid-animation. When the animation finishes the page in view must be the one
-     * playing. The rule's clock is held so the tap really lands mid-settle.
-     */
-    @Test
-    fun upNextTappedWhileThePageSpringsBackShowsWhatPlays() {
-        seed("quick.mp4" to 30, "middle.mp4" to 40, "feature.mp4" to 50)
-        play("quick.mp4", items = 4)
-        compose.mainClock.autoAdvance = false
-        compose.onNodeWithTag("Video stage").performTouchInput {
-            // Slowly, so it is let go with no speed and springs back rather than flinging on.
-            down(center)
-            moveBy(Offset(-width * 0.1f, 0f), delayMillis = 300)
-            moveBy(Offset(-width * 0.1f, 0f), delayMillis = 300)
-            moveBy(Offset(0f, 0f), delayMillis = 300)
-            up()
-        }
-        compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithText("feature.mp4", useUnmergedTree = true).performTouchInput { click() }
-        compose.mainClock.autoAdvance = true
-        compose.waitForIdle()
-        Thread.sleep(1_000)
-        compose.waitForIdle()
-        log("after Up next mid-settle: ${describe()}")
-        assertEquals("the drag sprang back, so the Up next tap should stand", "feature.mp4", labelMatchesPlayer())
-        assertPlayingPageIsTheVisibleOne("Up next tapped while the page sprang back")
-    }
-
     // ---- rotation mid-drag ----
 
     private fun rotateMidDrag(start: String) {

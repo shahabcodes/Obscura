@@ -410,7 +410,9 @@ class VideoAlbumInterruptionTest {
         compose.waitForIdle()
         log("after shred: title=${title()} sheet=${sheetOpen()}")
 
-        assertEquals(Tally(before.files - 1, before.blobs - 1), tally())
+        assertEquals("the file leaves at once", before.files - 1, tally().files)
+        // Its contents go when the ten seconds to undo are over.
+        compose.waitUntil(20_000) { tally() == Tally(before.files - 1, before.blobs - 1) }
         val doomed = albums().single()
         assertEquals("Doomed", doomed.name)
         assertEquals(0, doomed.count)

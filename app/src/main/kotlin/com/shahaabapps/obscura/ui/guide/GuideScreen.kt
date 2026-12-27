@@ -86,11 +86,11 @@ private val Tour = listOf(
         tint = Prism.Pink,
         steps = listOf(
             Step(null, "Tap the picture", "Hides everything but the picture. Tap again to bring the controls back."),
-            Step(Icons.Outlined.ZoomIn, "Pinch to zoom", "In photos and in videos. Drag to move around; double-tap to go back to normal."),
+            Step(Icons.Outlined.ZoomIn, "Pinch to zoom", "In photos and in videos. Drag to move around; double-tap the middle to go back to normal."),
             Step(Icons.Outlined.Info, "Info", "Size, date, dimensions and where it came from."),
             Step(Icons.Outlined.Share, "Share", "Hands a temporary, read-only link to another app. It dies the moment the vault locks."),
             Step(Icons.Outlined.Save, "Save copy", "Writes one readable copy wherever you choose."),
-            Step(Icons.Outlined.DeleteForever, "Shred", "Destroys the file for good. There is no bin to recover it from."),
+            Step(Icons.Outlined.DeleteForever, "Shred", "You have ten seconds to undo. Then the file is destroyed for good. Locking the vault ends the ten seconds early."),
         ),
     ),
     Part(
@@ -98,7 +98,9 @@ private val Tour = listOf(
         blurb = "Video is decrypted as it plays, a piece at a time — never written out to be played.",
         tint = Prism.Mint,
         steps = listOf(
-            Step(Icons.Filled.PlayArrow, "Play, seek, skip", "Drag the bar, or jump ten seconds either way. Speed runs from 0.5× to 2×."),
+            Step(Icons.Filled.PlayArrow, "Play, seek, skip", "Drag the bar, or double-tap the left or right of the picture to jump ten seconds. Speed is under More."),
+            Step(null, "Volume and mute", "The bar beside the picture turns the app down without touching the phone's volume. The speaker mutes it."),
+            Step(null, "Where you stopped", "A video of a minute or more starts where you left it. Start over takes it back to the beginning."),
             Step(null, "Next video", "Swipe the picture sideways for the next video in the gallery, or back to the one before. It follows the gallery's order and filters."),
             Step(Icons.Outlined.Gif, "Make a GIF", "Pause where you want it to start, then pick 2, 3 or 5 seconds. The GIF is sealed back into the vault."),
             Step(null, "Reel mode", "Plays through everything by itself, three, five or ten seconds each. Swipe up and down to move, tap to clear the screen."),
@@ -109,8 +111,8 @@ private val Tour = listOf(
         blurb = "Copies leave the vault's protection. Once they are out, anyone holding that folder or drive can read them.",
         tint = Prism.Orange,
         steps = listOf(
-            Step(Icons.Outlined.CheckCircle, "Select", "Press and drag across tiles to pick several, then export, favourite, album or shred them together."),
-            Step(Icons.Outlined.PhotoLibrary, "Export everything", "In Security. Writes a readable copy of the whole vault into a folder you choose, with a list beside it holding each file's date, album and favourite. It keeps going while you do something else, and running it again carries on where it stopped."),
+            Step(Icons.Outlined.CheckCircle, "Select", "Hold a file in the gallery, an album or search, then pick more. Share, save, file, favourite, split or shred them together."),
+            Step(Icons.Outlined.PhotoLibrary, "Export everything", "In Settings. Writes a readable copy of the whole vault into a folder you choose, with a list beside it holding each file's date, album and favourite. It keeps going while you do something else, and running it again carries on where it stopped."),
             Step(null, "Backup", "A copy that stays encrypted, for a drive or folder. Only a backup can be restored into the app again."),
         ),
     ),

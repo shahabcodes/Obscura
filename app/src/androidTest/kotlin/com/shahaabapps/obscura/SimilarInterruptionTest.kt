@@ -345,8 +345,6 @@ class SimilarInterruptionTest {
         compose.waitUntilAtLeastOneExists(hasText("Shred this file?"), 5_000)
         compose.onAllNodes(hasText("Shred"))[compose.onAllNodes(hasText("Shred")).fetchSemanticsNodes().size - 1].performClick()
         compose.waitUntil(10_000) { runBlocking { vault.database.files().get(copy.id) } == null }
-        // The row goes first and the look a moment later (two statements, no transaction).
-        compose.waitUntil(5_000) { query(vault, "SELECT COUNT(*) FROM embeddings WHERE id = '${copy.id}'") == 0 }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntilAtLeastOneExists(hasText("LOOKS LIKE THIS"), 10_000)
         Thread.sleep(1_000)
@@ -359,6 +357,8 @@ class SimilarInterruptionTest {
             Log.i("SimilarInterruption", "tapping the shredded match did not crash")
         }
         assertFalse("the results still offer a file that was shredded", stale)
+        // Its look goes with its contents, when the ten seconds to undo are over.
+        compose.waitUntil(20_000) { query(vault, "SELECT COUNT(*) FROM embeddings WHERE id = '${copy.id}'") == 0 }
     }
 
     /** The decoy has its own index: neither vault's looks may cross to the other. */

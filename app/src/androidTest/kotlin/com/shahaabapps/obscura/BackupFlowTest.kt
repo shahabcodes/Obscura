@@ -88,7 +88,7 @@ class BackupFlowTest {
     fun backupScreenOpensFromSecurity() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         waitForText("SEALED ON THIS PHONE")
-        compose.onNodeWithContentDescription("Security").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         waitForText("Last backup: never")
         compose.onNodeWithText("Back up to a USB drive or folder").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitForText("Not chosen yet")

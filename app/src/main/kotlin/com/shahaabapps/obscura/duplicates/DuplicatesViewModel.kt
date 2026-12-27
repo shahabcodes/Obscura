@@ -148,7 +148,7 @@ sealed interface DuplicatesUi {
 @HiltViewModel
 class DuplicatesViewModel @Inject constructor(
     private val session: VaultSession,
-    private val shredder: com.shahaabapps.obscura.vault.Shredder,
+    private val shredder: com.shahaabapps.obscura.vault.ShredUndo,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow<DuplicatesUi>(DuplicatesUi.Scanning(0, 0))

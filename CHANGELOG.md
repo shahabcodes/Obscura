@@ -8,6 +8,24 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- **Undo after shredding.** Shredded files leave the vault at once, and for ten seconds an Undo button brings them back with their album, favourite and everything else. Then their keys and contents are destroyed as before. Locking ends the ten seconds early: files still waiting are destroyed behind the lock screen before the vault closes. A panic lock doesn't wait for anything, so files caught by one are destroyed the next time the vault is unlocked, and can't be brought back. It works everywhere you can shred, including Duplicates.
+- **The same select bar everywhere.** Holding a file in an album, Favourites or search results now offers what the gallery does: share, save a copy, album, favourite, split and shred, with Select all. Documents and audio can be selected too. In albums you can also drag across tiles.
+- **Videos pick up where you stopped.** A video of a minute or more starts where you left it, with a Start over button. The place is kept in the encrypted index and is destroyed with the file.
+- **Volume and mute beside the video.** A bar turns the app's volume up and down, and one tap mutes it or brings it back.
+- **Double-tap to skip.** Double-tapping the left or right of a video jumps ten seconds. The middle still zooms.
+
+### Changed
+- **Videos fill the screen.** The controls now lie over the picture and get out of the way after a few seconds of playing; tap to bring them back. Speed, details and Up next are under More.
+- **Security is now Settings,** in five groups: Locking, Privacy, Watching, Your vault and About. The health card names the next thing worth doing and has a button for it. The score now counts a backup made in the last 30 days, so it may be lower than before.
+- **The tab bar names the tab you're on.**
+
+### Fixed
+- Turning the phone in split view paused every video. They now keep playing.
+- In Search, files selected before changing the filter or the words still counted once they were off the screen. Only what's on screen counts and is acted on.
+- What was typed in Search, and anything selected there or in an album, is now cleared whenever the vault locks.
+- If work finished while a system file picker was still open and a lock was due, the vault stayed open behind the lock screen until the picker closed. It now locks as soon as the work ends.
+
 ## [0.23.1] - 2026-12-27
 
 ### Added

@@ -31,7 +31,7 @@ class DuplicatesKeepAllTest {
 
     private fun results(): Pair<DuplicatesViewModel, DuplicatesUi.Results> {
         lateinit var vm: DuplicatesViewModel
-        instrumentation.runOnMainSync { vm = DuplicatesViewModel(session, fixture.entry.shredder()) }
+        instrumentation.runOnMainSync { vm = DuplicatesViewModel(session, fixture.entry.shredUndo()) }
         val end = System.currentTimeMillis() + 30_000
         while (vm.ui.value !is DuplicatesUi.Results && System.currentTimeMillis() < end) Thread.sleep(50)
         return vm to vm.ui.value as DuplicatesUi.Results

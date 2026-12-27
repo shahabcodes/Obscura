@@ -85,7 +85,7 @@ class GifMigrationEdgesTest {
         // mimeType stored exactly as the picker spelled it, schema version 3.
         vault.database.openHelper.writableDatabase.apply {
             execSQL("UPDATE files SET kind = 'PHOTO'")
-            execSQL("PRAGMA user_version = 3")
+            takeBackTo(3)
         }
         entry.session().lock()
         assertEquals(UnlockResult.Success, entry.session().unlockWithPassphrase(passphrase.toCharArray()))

@@ -1,5 +1,19 @@
 package com.shahaabapps.obscura.ui.security
 
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.VpnKey
+import androidx.compose.material.icons.outlined.Password
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.TheaterComedy
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,7 +67,6 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.shahaabapps.obscura.ui.components.GhostButton
 import com.shahaabapps.obscura.ui.components.PillButton
 import com.shahaabapps.obscura.ui.components.PinDots
 import com.shahaabapps.obscura.ui.components.PinPad
@@ -84,15 +97,22 @@ fun SecurityScreen(onBackup: () -> Unit = {}, onLicences: () -> Unit = {}, onRec
             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Security", style = PrismType.title, color = Prism.Paper, modifier = Modifier.padding(horizontal = 4.dp))
+        Text("Settings", style = PrismType.title, color = Prism.Paper, modifier = Modifier.padding(horizontal = 4.dp))
 
-        HealthCard(state.score)
+        HealthCard(state) { step ->
+            when (step) {
+                SecurityState.NextStep.BACK_UP -> onBackup()
+                SecurityState.NextStep.LOCK_SOONER -> viewModel.setAutoLock(30_000L)
+                SecurityState.NextStep.PANIC_LOCK -> viewModel.setPanicLock(true)
+                SecurityState.NextStep.QUICK_UNLOCK -> settingPin = true
+            }
+        }
 
         state.message?.let {
             Text(it, style = PrismType.body, color = Prism.Mint, modifier = Modifier.padding(horizontal = 4.dp))
         }
 
-        Section("UNLOCKING") {
+        Section("Locking") {
             SwitchRow(
                 title = "Fingerprint unlock",
                 subtitle = when {
@@ -131,9 +151,8 @@ fun SecurityScreen(onBackup: () -> Unit = {}, onLicences: () -> Unit = {}, onRec
                     TextButton(onClick = { settingPin = true }) { Text("Set a PIN", color = Prism.Sun, style = PrismType.body) }
                 }
             }
-        }
-
-        Section("AUTO-LOCK") {
+            Divider()
+            Spacer(Modifier.height(10.dp))
             Text("Lock after leaving the app", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Paper)
             Text("The vault always locks the moment the screen turns off.", style = PrismType.label, color = Prism.Muted)
             Spacer(Modifier.height(10.dp))
@@ -150,9 +169,8 @@ fun SecurityScreen(onBackup: () -> Unit = {}, onLicences: () -> Unit = {}, onRec
                     )
                 }
             }
-        }
-
-        Section("PROTECTION") {
+            Spacer(Modifier.height(10.dp))
+            Divider()
             SwitchRow(
                 title = "Panic lock",
                 subtitle = if (state.panicAvailable) "Lay the phone face-down to lock instantly" else "This phone has no motion sensor",
@@ -160,7 +178,23 @@ fun SecurityScreen(onBackup: () -> Unit = {}, onLicences: () -> Unit = {}, onRec
                 enabled = state.panicAvailable,
                 onChange = viewModel::setPanicLock,
             )
-            if (!state.isDecoy) {
+            Spacer(Modifier.height(8.dp))
+            PillButton("Lock now", onClick = viewModel::lockNow, container = Prism.Orange)
+        }
+
+        if (!state.isDecoy) {
+            Section("Privacy") {
+                if (state.hasDecoy) {
+                    ActionRow(Icons.Outlined.TheaterComedy, "Delete decoy vault", "A decoy vault is on", Prism.Orange) { confirmRemoveDecoy = true }
+                } else {
+                    ActionRow(
+                        Icons.Outlined.TheaterComedy, "Set up decoy vault",
+                        "A second passphrase and PIN that open a separate, harmless vault, for anyone made to watch you unlock",
+                    ) {
+                        viewModel.resetDecoy()
+                        settingUpDecoy = true
+                    }
+                }
                 Divider()
                 SwitchRow(
                     title = "Wipe after 10 wrong attempts",
@@ -171,88 +205,47 @@ fun SecurityScreen(onBackup: () -> Unit = {}, onLicences: () -> Unit = {}, onRec
             }
         }
 
-        Section("PLAYBACK") { VolumeRow(viewModel) }
+        Section("Watching") { VolumeRow(viewModel) }
 
-        if (!state.isDecoy) {
-            Section("DECOY VAULT") {
-                Text(
-                    "A second passphrase (and PIN) that opens a separate, harmless vault. Anyone made to watch you unlock sees a normal vault.",
-                    style = PrismType.body,
-                    color = Prism.Muted,
-                )
-                Spacer(Modifier.height(10.dp))
-                if (state.hasDecoy) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("On", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Mint, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { confirmRemoveDecoy = true }) { Text("Delete decoy vault", color = Prism.Orange, style = PrismType.body) }
-                    }
-                } else {
-                    GhostButton("Set up decoy vault", onClick = {
-                        viewModel.resetDecoy()
-                        settingUpDecoy = true
-                    })
+        Section("Your vault") {
+            ActionRow(
+                Icons.Outlined.Backup, "Back up to a USB drive or folder",
+                "Encrypted. Last backup: " + (state.lastBackupAt?.let { android.text.format.DateUtils.getRelativeTimeSpanString(it).toString() } ?: "never"),
+                onClick = onBackup,
+            )
+            // Not in the decoy: offering it there would show that another vault had set up an
+            // export, which is the opposite of what the decoy is for.
+            if (!state.isDecoy) {
+                Divider()
+                ActionRow(Icons.AutoMirrored.Outlined.DriveFileMove, "Export everything to a folder", "Readable copies, outside the vault", onClick = onExportAll)
+            }
+            Divider()
+            ActionRow(Icons.Outlined.Password, "Change passphrase", "Your recovery key keeps working") {
+                viewModel.resetChange()
+                changingPassphrase = true
+            }
+            Divider()
+            ActionRow(Icons.Outlined.VpnKey, "Create a new recovery key", "Saved as a protected PDF. The old key stops working.", onClick = onRecoveryKey)
+            if (!state.isDecoy) {
+                Divider()
+                ActionRow(Icons.Outlined.DeleteForever, "Delete this vault", "Erases every file and key. Nothing can bring them back.", Prism.Orange) {
+                    viewModel.resetDelete()
+                    deleting = true
                 }
             }
         }
 
-        Section("RECOVERY KEY") {
-            Text("Recovery key", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Paper)
-            Text("Lost it, or never saved it? Make a new one and save it as a protected PDF. The old key stops working.", style = PrismType.label, color = Prism.Muted)
-            Spacer(Modifier.height(10.dp))
-            GhostButton("Create a new recovery key", onClick = onRecoveryKey)
-        }
-
-        Section("BACKUP") {
-            Text("Encrypted backup", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Paper)
-            Text(
-                "Last backup: " + (state.lastBackupAt?.let { android.text.format.DateUtils.getRelativeTimeSpanString(it).toString() } ?: "never"),
-                style = PrismType.label,
-                color = if (state.lastBackupAt == null) Prism.Orange else Prism.Muted,
-            )
-            Spacer(Modifier.height(10.dp))
-            GhostButton("Back up to a USB drive or folder", onClick = onBackup)
-        }
-
-        Section("PASSPHRASE") {
-            Text("Change passphrase", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Paper)
-            Text("Files aren't re-encrypted, and your recovery key keeps working.", style = PrismType.label, color = Prism.Muted)
-            Spacer(Modifier.height(10.dp))
-            GhostButton("Change passphrase", onClick = {
-                viewModel.resetChange()
-                changingPassphrase = true
-            })
-        }
-
-        PillButton("Lock now", onClick = viewModel::lockNow, container = Prism.Orange)
-
-        if (!state.isDecoy) {
-            Section("DELETE VAULT") {
-                Text("Delete this vault", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = Prism.Paper)
-                Text(
-                    "Erases every sealed file, the decoy vault and the keys. Nothing can bring them back, not even a passphrase. Back up first if you want to keep anything.",
-                    style = PrismType.label,
-                    color = Prism.Muted,
-                )
-                Spacer(Modifier.height(10.dp))
-                GhostButton("Delete this vault", onClick = {
-                    viewModel.resetDelete()
-                    deleting = true
-                })
-            }
-        }
-
-        Section("ABOUT") {
+        Section("About") {
             AboutRow("Version", state.version)
             AboutRow("Network", "None: no internet permission")
             AboutRow("Files", "AES-256-GCM, a separate key for each")
             AboutRow("Passphrase", "Argon2id, 64 MB, 3 passes")
             AboutRow("Index", "SQLCipher, key derived from the vault")
-            Spacer(Modifier.height(10.dp))
-            GhostButton("How Obscura works — a tour", onClick = onGuide)
-            // Not in the decoy: offering it there would show that another vault had set up an
-            // export, which is the opposite of what the decoy is for.
-            if (!state.isDecoy) GhostButton("Export everything to a folder", onClick = onExportAll)
-            GhostButton("Open-source licences", onClick = onLicences)
+            Spacer(Modifier.height(6.dp))
+            Divider()
+            ActionRow(Icons.Outlined.Lightbulb, "How Obscura works — a tour", null, onClick = onGuide)
+            Divider()
+            ActionRow(Icons.Outlined.Description, "Open-source licences", null, onClick = onLicences)
         }
     }
 
@@ -462,39 +455,74 @@ private fun PinSheet(onDone: (String) -> Unit) {
 }
 
 @Composable
-private fun HealthCard(score: Int) {
-    Row(Modifier.fillMaxWidth().prismBlock(Prism.Sun).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(78.dp).semantics { contentDescription = "Vault health $score out of 100" }, contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val stroke = 8.dp.toPx()
-                val inset = stroke / 2
-                drawArc(Prism.Ink.copy(alpha = 0.2f), 0f, 360f, false, Offset(inset, inset), Size(size.width - stroke, size.height - stroke), style = Stroke(stroke))
-                drawArc(Prism.Ink, -90f, 360f * score / 100, false, Offset(inset, inset), Size(size.width - stroke, size.height - stroke), style = Stroke(stroke, cap = StrokeCap.Round))
+private fun HealthCard(state: SecurityState, onDo: (SecurityState.NextStep) -> Unit) {
+    val score = state.score
+    val step = state.nextStep
+    Column(Modifier.fillMaxWidth().prismBlock(Prism.Sun).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(78.dp).semantics { contentDescription = "Vault health $score out of 100" }, contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val stroke = 8.dp.toPx()
+                    val inset = stroke / 2
+                    drawArc(Prism.Ink.copy(alpha = 0.2f), 0f, 360f, false, Offset(inset, inset), Size(size.width - stroke, size.height - stroke), style = Stroke(stroke))
+                    drawArc(Prism.Ink, -90f, 360f * score / 100, false, Offset(inset, inset), Size(size.width - stroke, size.height - stroke), style = Stroke(stroke, cap = StrokeCap.Round))
+                }
+                Text("$score", style = PrismType.heading, color = Prism.Ink)
             }
-            Text("$score", style = PrismType.heading, color = Prism.Ink)
+            Spacer(Modifier.width(16.dp))
+            Column {
+                Text(if (step == null) "Well protected" else "Do this next", style = PrismType.heading, color = Prism.Ink)
+                Text(
+                    when (step) {
+                        SecurityState.NextStep.BACK_UP -> state.daysSinceBackup?.let { "Your last backup is $it days old." } ?: "This vault has never been backed up. If the phone is lost, so are its files."
+                        SecurityState.NextStep.LOCK_SOONER -> "The vault stays open for a while after you leave the app."
+                        SecurityState.NextStep.PANIC_LOCK -> "Panic lock is off. It locks when you lay the phone face-down."
+                        SecurityState.NextStep.QUICK_UNLOCK -> "A PIN is quicker to type, and nobody watching sees your passphrase."
+                        null -> "Nothing to do. No internet permission, keys in secure hardware."
+                    },
+                    style = PrismType.body,
+                    color = Prism.Ink,
+                )
+            }
         }
-        Spacer(Modifier.width(16.dp))
-        Column {
-            Text("VAULT HEALTH", style = PrismType.label, color = Prism.Ink)
-            Text(
-                when {
-                    score >= 90 -> "Fortress mode"
-                    score >= 80 -> "Well protected"
-                    else -> "Could be stronger"
+        if (step != null) {
+            PillButton(
+                when (step) {
+                    SecurityState.NextStep.BACK_UP -> "Back up now"
+                    SecurityState.NextStep.LOCK_SOONER -> "Lock after 30 seconds"
+                    SecurityState.NextStep.PANIC_LOCK -> "Turn on panic lock"
+                    SecurityState.NextStep.QUICK_UNLOCK -> "Set up a PIN"
                 },
-                style = PrismType.heading,
-                color = Prism.Ink,
+                onClick = { onDo(step) },
+                container = Prism.Ink,
+                content = Prism.Paper,
             )
-            Text("No internet permission · keys in secure hardware", style = PrismType.label, color = Prism.Ink)
         }
+    }
+}
+
+/** One thing that opens something else: its icon, what it is, and a line about it. */
+@Composable
+private fun ActionRow(icon: ImageVector, title: String, subtitle: String?, tint: Color = Prism.Paper, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = tint)
+            subtitle?.let { Text(it, style = PrismType.label, color = Prism.Muted) }
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Prism.Muted)
     }
 }
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().prismBlock(Prism.Surface, 24).padding(16.dp)) {
-        Text(title, style = PrismType.label, color = Prism.Muted)
-        Spacer(Modifier.height(10.dp))
+        Text(title, style = PrismType.heading, color = Prism.Paper, modifier = Modifier.semantics { heading() })
+        Spacer(Modifier.height(6.dp))
         content()
     }
 }
@@ -505,7 +533,7 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled
         Modifier.fillMaxWidth().toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight), color = if (enabled) Prism.Paper else Prism.Muted)
             Text(subtitle, style = PrismType.label, color = Prism.Muted)
         }

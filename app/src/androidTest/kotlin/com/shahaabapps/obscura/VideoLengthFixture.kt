@@ -132,6 +132,8 @@ object VideoLengthFixture {
      * test.
      */
     fun wipe() {
+        // The journeys read the player's controls at their own pace, so they mustn't hide.
+        com.shahaabapps.obscura.media.PlayerChrome.hideAfterMs = null
         instrumentation.runOnMainSync { entry.session().lock() }
         // Closing the index leaves work queued on the main thread, which has to run before the
         // files it points at go.

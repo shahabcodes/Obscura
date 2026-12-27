@@ -72,7 +72,7 @@ class CompareScreenTest {
             seal(TestClips.encode(context, "resent.mp4", scene = 0, seconds = 4, width = 160, height = 128, bitRate = 120_000))
         }
         lateinit var vm: DuplicatesViewModel
-        instrumentation.runOnMainSync { vm = DuplicatesViewModel(session, fixture.entry.shredder()) }
+        instrumentation.runOnMainSync { vm = DuplicatesViewModel(session, fixture.entry.shredUndo()) }
         val end = System.currentTimeMillis() + 60_000
         while (vm.ui.value !is DuplicatesUi.Results && System.currentTimeMillis() < end) Thread.sleep(50)
         val group = (vm.ui.value as DuplicatesUi.Results).groups.single()
@@ -125,7 +125,7 @@ class CompareScreenTest {
             seal(TestClips.encode(context, "b.mp4", scene = 0, seconds = 3, width = 160, height = 128, bitRate = 120_000))
         }
         lateinit var vm: DuplicatesViewModel
-        instrumentation.runOnMainSync { vm = DuplicatesViewModel(session, fixture.entry.shredder()) }
+        instrumentation.runOnMainSync { vm = DuplicatesViewModel(session, fixture.entry.shredUndo()) }
         compose.setContent { DuplicatesScreen(onBack = {}, viewModel = vm) }
         compose.waitUntil(60_000) { compose.onAllNodesWithText("Compare").fetchSemanticsNodes().isNotEmpty() }
         val before = (vm.ui.value as DuplicatesUi.Results).marked

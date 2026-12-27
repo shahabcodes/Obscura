@@ -138,9 +138,11 @@ fun SplitScreen(ids: List<String>, onBack: () -> Unit, viewModel: SplitViewModel
     LaunchedEffect(playing) { players.forEach { it?.playWhenReady = playing } }
     // Leaving the app pauses every player; the button says so on return rather than "Pause all".
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) playing = false
+            // Turning the phone stops the screen too, but the user is still watching.
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && activity?.isChangingConfigurations != true) playing = false
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }

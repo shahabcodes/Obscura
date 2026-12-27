@@ -185,9 +185,14 @@ class SwipeWithinListJourneyTest {
         tap("Video, vA.mp4")
         waitShowing(fmt(tvA), 20_000)
         Thread.sleep(1_500)
+        // Up next lives in the More sheet.
+        compose.onNodeWithContentDescription("More").performClick()
+        waitShowing("vC.mp4")
         val upNext = upNextNames()
         assertTrue("Up next should offer vC, got $upNext", "vC.mp4" in upNext)
         assertNoVB()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.waitUntil(5_000) { !showing("Details") }
         swipeVideo(next = true); waitShowing(fmt(tvC)); assertNoVB()
         swipeVideo(next = true)
         assertTrue("swiped past the album's last video", showing(fmt(tvC))); assertNoVB()
