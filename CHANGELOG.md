@@ -8,6 +8,8 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-28
+
 ### Added
 - **Undo after shredding.** Shredded files leave the vault at once, and for ten seconds an Undo button brings them back with their album, favourite and everything else. Then their keys and contents are destroyed as before. Locking ends the ten seconds early: files still waiting are destroyed behind the lock screen before the vault closes. Backing up ends them early too, so a backup never holds a file you have shredded. A panic lock doesn't wait for anything, and neither does the app being closed or killed: files caught by either are destroyed the next time that vault is unlocked, and can't be brought back. It works everywhere you can shred, including Duplicates.
 - **The same select bar everywhere.** Holding a file in an album, Favourites or search results now offers what the gallery does: share, save a copy, album, favourite, split and shred, with Select all. Documents and audio can be selected too. In albums you can also drag across tiles.
