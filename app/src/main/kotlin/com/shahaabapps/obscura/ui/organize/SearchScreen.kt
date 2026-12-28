@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -124,9 +125,12 @@ fun SearchScreen(
     Box(Modifier.fillMaxSize()) {
     // On a phone held sideways, the search box and the select bar together would hide the very
     // files being picked, so the box and the options step aside until picking is done.
-    val onlyFiles = selecting && LocalConfiguration.current.screenHeightDp < 480
+    val short = LocalConfiguration.current.screenHeightDp < 480
+    val onlyFiles = selecting && short
+    // More to a row where the screen is wide, or one row would fill the height of a short one.
+    val perRow = if (LocalConfiguration.current.screenWidthDp >= 600) 8 else 4
     Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(if (short) 8.dp else 16.dp))
         if (selecting) {
             val ids = onScreen.map { it.id }.toSet()
             SelectionHeader(
@@ -137,39 +141,25 @@ fun SearchScreen(
                 hint = "TAP MORE TO ADD THEM",
             )
         } else {
-            Text("Search", style = PrismType.title, color = Prism.Paper)
+            if (!short) Text("Search", style = PrismType.title, color = Prism.Paper)
         }
-        Spacer(Modifier.height(12.dp))
+        if (selecting || !short) Spacer(Modifier.height(12.dp))
         if (!onlyFiles) {
-            SecretField(
-                label = "Search the vault",
-                value = query,
-                onValueChange = { viewModel.query.value = it },
-                placeholder = "Names, or what's in a photo, like \"beach\"",
-                revealable = false,
-                monospace = false,
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
-                accent = Prism.Sun,
-                trailing = {
-                    if (query.isNotEmpty()) IconButton(onClick = { viewModel.query.value = "" }) { Icon(Icons.Outlined.Close, "Clear search", tint = Prism.Paper) }
-                    else Icon(Icons.Outlined.Search, null, tint = Prism.Muted, modifier = Modifier.padding(12.dp))
-                },
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SearchKind.entries.forEach { k ->
-                    val on = k == kind
-                    Text(
-                        k.label,
-                        style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
-                        color = if (on) Prism.Ink else Prism.Paper,
-                        modifier = Modifier.clip(CircleShape).background(if (on) Prism.Paper else Prism.Surface)
-                            .selectable(selected = on, role = Role.Tab) { viewModel.kind.value = k }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                    )
+            if (short) {
+                // Beside the box rather than under it, so the first results show above the tab bar.
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) { SearchBox(query) { viewModel.query.value = it } }
+                    Box(Modifier.weight(1f).height(56.dp), contentAlignment = Alignment.CenterStart) {
+                        KindChips(kind, { viewModel.kind.value = it }) { if (pictures && typing) LooksOptionChips(order, top, photos) }
+                    }
                 }
+                Spacer(Modifier.height(4.dp))
+            } else {
+                SearchBox(query) { viewModel.query.value = it }
+                Spacer(Modifier.height(12.dp))
+                KindChips(kind, { viewModel.kind.value = it })
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(12.dp))
         }
         when {
             query.isBlank() -> Hint("Search runs inside the encrypted index on this phone. Type a name, or describe what's in a photo or video. Nothing is sent anywhere.")
@@ -179,9 +169,9 @@ fun SearchScreen(
                 if (pictures && typing) {
                     if (!onlyFiles) {
                         item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, query, photos) }
-                        item(key = "looks-options") { LooksOptions(order, top, photos) }
+                        if (!short) item(key = "looks-options") { LooksOptions(order, top, photos) }
                     }
-                    items(shownLooks.chunked(4), key = { row -> "looks-" + row.first().id }) { row ->
+                    items(shownLooks.chunked(perRow), key = { row -> "looks-" + row.first().id }) { row ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             row.forEach { file ->
                                 Box(
@@ -197,7 +187,7 @@ fun SearchScreen(
                                     )
                                 }
                             }
-                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                            repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -281,13 +271,59 @@ private fun LooksOptions(order: com.shahaabapps.obscura.similar.LookLogic.Order,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        com.shahaabapps.obscura.similar.LookLogic.Order.entries.forEach { o ->
-            OptionChip(o.label, on = o == order) { photos.order.value = o }
+        LooksOptionChips(order, top, photos)
+    }
+}
+
+@Composable
+private fun RowScope.LooksOptionChips(order: com.shahaabapps.obscura.similar.LookLogic.Order, top: Int?, photos: PhotoSearchViewModel) {
+    com.shahaabapps.obscura.similar.LookLogic.Order.entries.forEach { o ->
+        OptionChip(o.label, on = o == order) { photos.order.value = o }
+    }
+    Spacer(Modifier.width(6.dp))
+    com.shahaabapps.obscura.similar.LookLogic.TOPS.forEach { n ->
+        OptionChip(n?.let { "Top $it" } ?: "All", on = n == top) { photos.top.value = n }
+    }
+}
+
+@Composable
+private fun SearchBox(query: String, onQuery: (String) -> Unit) {
+    SecretField(
+        label = "Search the vault",
+        value = query,
+        onValueChange = onQuery,
+        placeholder = "Names, or what's in a photo, like \"beach\"",
+        revealable = false,
+        monospace = false,
+        keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+        accent = Prism.Sun,
+        trailing = {
+            if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Outlined.Close, "Clear search", tint = Prism.Paper) }
+            else Icon(Icons.Outlined.Search, null, tint = Prism.Muted, modifier = Modifier.padding(12.dp))
+        },
+    )
+}
+
+/** All, Photos, Videos and so on; [more] goes on the same line, after them. */
+@Composable
+private fun KindChips(kind: SearchKind, onKind: (SearchKind) -> Unit, more: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SearchKind.entries.forEach { k ->
+            val on = k == kind
+            Text(
+                k.label,
+                style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight),
+                color = if (on) Prism.Ink else Prism.Paper,
+                modifier = Modifier.clip(CircleShape).background(if (on) Prism.Paper else Prism.Surface)
+                    .selectable(selected = on, role = Role.Tab) { onKind(k) }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+            )
         }
-        Spacer(Modifier.width(6.dp))
-        com.shahaabapps.obscura.similar.LookLogic.TOPS.forEach { n ->
-            OptionChip(n?.let { "Top $it" } ?: "All", on = n == top) { photos.top.value = n }
-        }
+        more()
     }
 }
 

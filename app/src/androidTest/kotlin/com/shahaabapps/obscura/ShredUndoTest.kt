@@ -39,6 +39,7 @@ class ShredUndoTest {
     @After
     fun tearDown() {
         undo.windowMs = ShredUndo.WINDOW_MS
+        undo.lockWaitMs = ShredUndo.LOCK_WAIT_MS
         fixture.wipe()
     }
 
@@ -162,6 +163,19 @@ class ShredUndoTest {
         assertEquals("every file asked for", 120, taken)
         until("locked") { session.state.value is VaultState.Locked }
         assertEquals(0, blobs())
+    }
+
+    /** Destroying a great many files can't keep the vault open behind the lock screen for long. */
+    @Test
+    fun theLockButtonLeavesALongClearUpToTheNextUnlock() {
+        undo.lockWaitMs = 0
+        shred(seal(400))
+        instrumentation.runOnMainSync { undo.lockNow() }
+        until("locked") { session.state.value is VaultState.Locked }
+        assertTrue("some were still to be destroyed", blobs() > 0)
+        assertTrue(runBlocking { session.unlockWithPassphrase(fixture.PASSPHRASE.toCharArray()) } == com.shahaabapps.obscura.vault.UnlockResult.Success)
+        assertEquals("none come back", 0, rows())
+        until("destroyed on unlocking") { blobs() == 0 && waiting() == 0 }
     }
 
     @Test

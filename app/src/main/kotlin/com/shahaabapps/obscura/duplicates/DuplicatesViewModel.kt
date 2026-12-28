@@ -231,6 +231,11 @@ class DuplicatesViewModel @Inject constructor(
                 _ui.value = DuplicatesUi.Failed("Shredding stopped: ${e.message}")
                 return@launch
             }
+            // Every copy had already gone, from a list a moment behind: look again.
+            if (done == 0) {
+                scan()
+                return@launch
+            }
             // Fewer than asked: the vault was locked first. The rest are still there.
             val result = DuplicatesUi.Done(done, targets.take(done).sumOf { it.sizeBytes })
             val mine = shredder.pending.value?.id

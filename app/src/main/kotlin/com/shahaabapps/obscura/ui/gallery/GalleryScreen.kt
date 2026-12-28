@@ -73,6 +73,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -144,8 +146,13 @@ fun GalleryScreen(
         }
     }
 
+    // Very large text on a narrow screen: the title gets a line of its own, and names that would
+    // break letter by letter give way to icons, so there is room left for the photos.
+    val config = LocalConfiguration.current
+    val cramped = config.screenWidthDp / config.fontScale < CRAMPED_WIDTH
+
     Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding()) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(if (cramped) 8.dp else 12.dp)) {
             if (selecting) {
                 SelectionHeader(
                     count = chosen,
@@ -157,9 +164,10 @@ fun GalleryScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RoundIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack)
                     Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Gallery", style = PrismType.title, color = Prism.Paper)
-                        Text("%,d ITEMS · SEALED".format(state.totalMedia), style = PrismType.label, color = Prism.Muted)
+                    if (cramped) {
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        Column(Modifier.weight(1f)) { GalleryTitle(state.totalMedia) }
                     }
                     if (months.size > 1) {
                         RoundIconButton(Icons.Outlined.CalendarMonth, "Jump to a month", { jumpOpen = true })
@@ -174,20 +182,26 @@ fun GalleryScreen(
                         contentColor = Prism.Ink,
                         modifier = Modifier.height(44.dp),
                     ) {
+                        val sort = "${settings.sortBy.label} ${if (settings.descending) "↓" else "↑"}"
                         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("${settings.sortBy.label} ${if (settings.descending) "↓" else "↑"}", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight))
+                            Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = if (cramped) "Sort, $sort" else null, modifier = Modifier.size(18.dp))
+                            if (!cramped) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(sort, style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight))
+                            }
                         }
                     }
                 }
+                if (cramped) Column { GalleryTitle(state.totalMedia) }
             }
             if (state.flat.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShortcutTile("Reel mode", "SWIPE THROUGH", Prism.Pink, Modifier.weight(1f), { onReel(state.flat.first().id) }) {
+                // Side by side in equal halves, or as wide as their names and scrolling.
+                Row(if (cramped) Modifier.horizontalScroll(rememberScrollState()) else Modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val half = if (cramped) Modifier else Modifier.weight(1f)
+                    ShortcutTile("Reel mode", "SWIPE THROUGH".takeUnless { cramped }, Prism.Pink, half, { onReel(state.flat.first().id) }) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Prism.Pink, modifier = Modifier.size(18.dp))
                     }
-                    ShortcutTile("Duplicates", "FIND & FREE SPACE", Prism.Orange, Modifier.weight(1f), onDuplicates) {
+                    ShortcutTile("Duplicates", "FIND & FREE SPACE".takeUnless { cramped }, Prism.Orange, half, onDuplicates) {
                         Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = Prism.Orange, modifier = Modifier.size(16.dp))
                     }
                 }
@@ -383,15 +397,24 @@ fun GalleryScreen(
     }
 }
 
+/** Below this many dp of width per step of text size, the header is laid out for a cramped screen. */
+private const val CRAMPED_WIDTH = 175f
+
 @Composable
-private fun ShortcutTile(title: String, tag: String, color: Color, modifier: Modifier, onClick: () -> Unit, icon: @Composable () -> Unit) {
+private fun GalleryTitle(total: Int) {
+    Text("Gallery", style = PrismType.title, color = Prism.Paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text("%,d ITEMS · SEALED".format(total), style = PrismType.label, color = Prism.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun ShortcutTile(title: String, tag: String?, color: Color, modifier: Modifier, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = color, contentColor = Prism.Ink, modifier = modifier.height(56.dp)) {
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(32.dp).clip(CircleShape).background(Prism.Ink), contentAlignment = Alignment.Center) { icon() }
             Spacer(Modifier.width(10.dp))
             Column {
                 Text(title, style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight))
-                Text(tag, style = PrismType.label.copy(fontSize = PrismType.label.fontSize * 0.85f))
+                if (tag != null) Text(tag, style = PrismType.label.copy(fontSize = PrismType.label.fontSize * 0.85f))
             }
         }
     }

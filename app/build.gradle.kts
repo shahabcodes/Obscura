@@ -11,7 +11,7 @@ plugins {
 android {
     // Code lives in the conventional lowercase package; the installed app id keeps the chosen casing.
     namespace = "com.shahaabapps.obscura"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.shahaabapps.Obscura"

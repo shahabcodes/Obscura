@@ -112,6 +112,28 @@ class DuplicatesFlowTest {
         assertEquals(listOf("original.jpg"), left.map { it.name })
     }
 
+    /** Copies shredded somewhere else since the scan: it looks again rather than claim "0 copies". */
+    @Test
+    fun copiesAlreadyGoneAreLookedForAgain() {
+        compose.onNodeWithText("Photos").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Duplicates"), 10_000)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Duplicates").performClick()
+        stepUntil("YOU CAN FREE")
+        runBlocking {
+            val copies = entry.session().openVault!!.database.files().all().filter { it.name != "original.jpg" }
+            assertEquals(2, entry.shredUndo().shred(copies))
+        }
+        val waiting = entry.shredUndo().pending.value
+        compose.onNode(hasText("Shred 2", substring = true) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        stepUntil("Shred 2 copies?")
+        compose.onAllNodesWithText("Shred")[0].performSemanticsAction(SemanticsActions.OnClick)
+        stepUntil("No duplicates")
+        compose.onNodeWithText("0 copies", substring = true).assertDoesNotExist()
+        assertEquals("the earlier shred keeps its undo", waiting, entry.shredUndo().pending.value)
+        compose.mainClock.autoAdvance = true
+    }
+
     @Test
     fun undoingTheShredBringsTheCopiesBackToTheList() {
         compose.onNodeWithText("Photos").performClick()

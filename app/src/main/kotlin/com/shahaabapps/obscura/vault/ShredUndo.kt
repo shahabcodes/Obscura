@@ -11,9 +11,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -53,6 +57,9 @@ class ShredUndo @Inject constructor(
     /** Shreds asked for and not yet destroyed or undone, [pending] or not: each holds the vault. */
     private val outstanding = AtomicInteger()
 
+    /** Shreds still taking files out of the lists. Each is seen through before the lock button locks. */
+    private val taking = MutableStateFlow(0)
+
     /** The vault already cleared of anything set aside before it was opened. */
     private var cleared: OpenVault? = null
 
@@ -65,6 +72,9 @@ class ShredUndo @Inject constructor(
 
     /** How long there is to undo. Only tests change it. */
     @Volatile internal var windowMs = WINDOW_MS
+
+    /** How long the lock button waits for contents to be destroyed. Only tests change it. */
+    @Volatile internal var lockWaitMs = LOCK_WAIT_MS
 
     fun start() {
         scope.launch {
@@ -89,49 +99,64 @@ class ShredUndo @Inject constructor(
         if (files.isEmpty()) return 0
         // In place before anything runs, and given back by [finish] or [undo].
         outstanding.incrementAndGet()
+        taking.update { it + 1 }
+        val counted = AtomicBoolean(true)
+        val doneTaking = { if (counted.getAndSet(false)) taking.update { it - 1 } }
         autoLock.hold()
         // In the app's own scope: the screen that asked may be closed by the shred itself.
         return scope.async {
-            turn.withLock {
-                val anyLeft = try {
-                    files.chunked(BULK_CHUNK).any { some -> vault.database.files().getAll(some.map { it.id }).isNotEmpty() }
-                } catch (_: Exception) {
-                    // Locked already, or a real failure: the steps below tell which.
-                    true
-                }
-                if (!anyLeft) {
-                    letGo()
-                    return@withLock 0
-                }
-                batch?.let { finish(it) }
-                clearLeftovers(vault)
-                val mine = Batch(++lastId, vault)
-                batch = mine
-                var taken = 0
-                try {
-                    for (chunk in files.chunked(Shredder.BATCH)) {
-                        val ids = chunk.map { it.id }
-                        val moved = vault.whileOpen { vault.database.shredding().setAside(ids) } ?: break
-                        mine.ids += ids
-                        taken += moved
-                        runCatching { onProgress(taken) }
-                    }
-                } catch (e: Exception) {
-                    // The vault closed under it (panic lock, a wipe), or a real failure. What was
-                    // taken is destroyed either way: that is what the user asked for.
-                    finish(mine)
-                    if (session.openVault === vault) throw e
-                    return@withLock taken
-                }
-                if (taken == 0 || session.covered.value || session.openVault !== vault) {
-                    finish(mine)
-                } else {
-                    offer(mine, taken)
-                }
-                taken
+            try {
+                take(vault, files, onProgress, doneTaking)
+            } finally {
+                doneTaking()
             }
         }.await()
     }
+
+    /** [shred], once in the app's own scope. Calls [doneTaking] when only destroying is left. */
+    private suspend fun take(vault: OpenVault, files: List<VaultFile>, onProgress: (done: Int) -> Unit, doneTaking: () -> Unit): Int =
+        turn.withLock {
+            val anyLeft = try {
+                files.chunked(BULK_CHUNK).any { some -> vault.database.files().getAll(some.map { it.id }).isNotEmpty() }
+            } catch (_: Exception) {
+                // Locked already, or a real failure: the steps below tell which.
+                true
+            }
+            if (!anyLeft) {
+                // Anything a failed clean-up left behind gets another try.
+                if (batch == null) clearLeftovers(vault)
+                letGo()
+                return@withLock 0
+            }
+            batch?.let { finish(it) }
+            clearLeftovers(vault)
+            val mine = Batch(++lastId, vault)
+            batch = mine
+            var taken = 0
+            try {
+                for (chunk in files.chunked(Shredder.BATCH)) {
+                    val ids = chunk.map { it.id }
+                    val moved = vault.whileOpen { vault.database.shredding().setAside(ids) } ?: break
+                    mine.ids += ids
+                    taken += moved
+                    runCatching { onProgress(taken) }
+                }
+            } catch (e: Exception) {
+                // The vault closed under it (panic lock, a wipe), or a real failure. What was
+                // taken is destroyed either way: that is what the user asked for.
+                doneTaking()
+                finish(mine)
+                if (session.openVault === vault) throw e
+                return@withLock taken
+            }
+            doneTaking()
+            if (taken == 0 || session.covered.value || session.openVault !== vault) {
+                finish(mine)
+            } else {
+                offer(mine, taken)
+            }
+            taken
+        }
 
     /** Lets [mine] be undone until the time runs out. Call holding [turn]. */
     private fun offer(mine: Batch, count: Int) {
@@ -194,8 +219,10 @@ class ShredUndo @Inject constructor(
     }
 
     /**
-     * The lock buttons. Files still waiting are destroyed first, behind the lock screen, so
-     * nothing the user shredded outlives the lock.
+     * The lock button. The lock screen goes up at once. Files still being taken out of the lists
+     * are seen through, so everything asked for is shredded; destroying their contents is then
+     * given [LOCK_WAIT_MS] before the vault closes with or without it. What is left is set aside
+     * as after a panic lock: out of reach, and destroyed at the next unlock.
      */
     fun lockNow() {
         val vault = session.openVault
@@ -206,7 +233,9 @@ class ShredUndo @Inject constructor(
         }
         session.cover()
         scope.launch {
-            turn.withLock { batch?.let { finish(it) } }
+            taking.first { it == 0 }
+            val ending = scope.launch { turn.withLock { batch?.let { finish(it) } } }
+            withTimeoutOrNull(lockWaitMs) { ending.join() }
             // Unless it locked and was opened again meanwhile, or the user unlocked the cover.
             session.lockCovered(vault)
         }
@@ -255,5 +284,6 @@ class ShredUndo @Inject constructor(
 
     companion object {
         const val WINDOW_MS = 10_000L
+        const val LOCK_WAIT_MS = 5_000L
     }
 }

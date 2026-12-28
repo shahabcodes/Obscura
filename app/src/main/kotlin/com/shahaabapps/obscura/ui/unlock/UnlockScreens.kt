@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -41,12 +43,14 @@ import androidx.compose.ui.semantics.semantics
 import com.shahaabapps.obscura.ui.components.SensitiveRegion
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shahaabapps.obscura.ui.components.Motion
 import com.shahaabapps.obscura.ui.components.MotionArt
+import com.shahaabapps.obscura.ui.components.PIN_KEY_HEIGHT
 import com.shahaabapps.obscura.ui.components.PillButton
 import com.shahaabapps.obscura.ui.components.PinDots
 import com.shahaabapps.obscura.ui.components.PinPad
@@ -106,41 +110,84 @@ private fun PinUnlockContent(
     onUseRecovery: () -> Unit,
     onFingerprint: (() -> Unit)?,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Prism.Ink)
-            .safeDrawingPadding()
-            .padding(horizontal = 28.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        LockEmblem()
-        Spacer(Modifier.height(20.dp))
-        Text(if (state.busy) "Unlocking…" else "Locked.", style = PrismType.title, color = Prism.Paper)
-        Spacer(Modifier.height(6.dp))
-        Text("Enter your 6-digit PIN", style = PrismType.body, color = Prism.Muted)
-        Spacer(Modifier.height(26.dp))
-        if (state.lockedOut) {
-            LockoutBlock(state.lockoutMs, state.attemptsBeforeWipe)
-        } else {
-            // How many digits are in, and when, is only for assistive tools too.
-            SensitiveRegion { PinDots(filled = state.pin.length, error = state.wrong) }
-            Spacer(Modifier.height(12.dp))
-            Message(state.message)
-            Spacer(Modifier.height(12.dp))
-            SensitiveRegion {
-                PinPad(
-                    onDigit = { viewModel.onPinDigit(it) },
-                    onDelete = viewModel::onPinDelete,
-                    onBiometric = onFingerprint,
-                    enabled = !state.busy,
-                )
-            }
+    val title = if (state.busy) "Unlocking…" else "Locked."
+    val pad: @Composable (Dp) -> Unit = { keyHeight ->
+        SensitiveRegion {
+            PinPad(
+                onDigit = { viewModel.onPinDigit(it) },
+                onDelete = viewModel::onPinDelete,
+                onBiometric = onFingerprint,
+                enabled = !state.busy,
+                keyHeight = keyHeight,
+            )
         }
-        Spacer(Modifier.weight(1f))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onUseRecovery) { Text("Forgot? Use recovery key", style = PrismType.body, color = Prism.Muted) }
-            TextButton(onClick = onUsePassphrase) { Text("Use passphrase", style = PrismType.body, color = Prism.Sun) }
+    }
+    val dots: @Composable () -> Unit = {
+        // How many digits are in, and when, is only for assistive tools too.
+        SensitiveRegion { PinDots(filled = state.pin.length, error = state.wrong) }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding()) {
+        if (maxWidth > maxHeight && maxHeight < 600.dp) {
+            // Held sideways: the pad beside the rest, with its keys as tall as the screen allows.
+            val room = maxHeight - 24.dp
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    LockEmblem(56.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Text(title, style = PrismType.title, color = Prism.Paper)
+                    if (!state.lockedOut) {
+                        Text("Enter your 6-digit PIN", style = PrismType.body, color = Prism.Muted)
+                        Spacer(Modifier.height(14.dp))
+                        dots()
+                        Spacer(Modifier.height(8.dp))
+                        Message(state.message)
+                    }
+                    TextButton(onClick = onUsePassphrase) { Text("Use passphrase", style = PrismType.body, color = Prism.Sun) }
+                    TextButton(onClick = onUseRecovery) { Text("Forgot? Use recovery key", style = PrismType.body, color = Prism.Muted) }
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    if (state.lockedOut) LockoutBlock(state.lockoutMs, state.attemptsBeforeWipe)
+                    else pad(((room - 36.dp) / 4).coerceIn(48.dp, PIN_KEY_HEIGHT))
+                }
+            }
+        } else {
+            // Scrolls only where it can't all fit: a short screen, or very large text.
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = maxHeight)
+                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                LockEmblem()
+                Spacer(Modifier.height(20.dp))
+                Text(title, style = PrismType.title, color = Prism.Paper)
+                Spacer(Modifier.height(6.dp))
+                Text("Enter your 6-digit PIN", style = PrismType.body, color = Prism.Muted)
+                Spacer(Modifier.height(26.dp))
+                if (state.lockedOut) {
+                    LockoutBlock(state.lockoutMs, state.attemptsBeforeWipe)
+                } else {
+                    dots()
+                    Spacer(Modifier.height(12.dp))
+                    Message(state.message)
+                    Spacer(Modifier.height(12.dp))
+                    pad(PIN_KEY_HEIGHT)
+                }
+                Spacer(Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = onUseRecovery) { Text("Forgot? Use recovery key", style = PrismType.body, color = Prism.Muted) }
+                    TextButton(onClick = onUsePassphrase) { Text("Use passphrase", style = PrismType.body, color = Prism.Sun) }
+                }
+            }
         }
     }
 }
@@ -380,10 +427,10 @@ fun LockoutBlock(remainingMs: Long, attemptsBeforeWipe: Int? = null) {
 
 /** Sun disc over a cobalt horizon with a black diamond keyhole, matching the app icon. */
 @Composable
-private fun LockEmblem() {
-    Canvas(Modifier.size(88.dp)) {
-        val r = size.minDimension / 2
-        val c = Offset(size.width / 2, size.height / 2)
+private fun LockEmblem(size: Dp = 88.dp) {
+    Canvas(Modifier.size(size)) {
+        val r = this.size.minDimension / 2
+        val c = Offset(this.size.width / 2, this.size.height / 2)
         drawCircle(Prism.Sun, r, c)
         drawArc(Prism.Cobalt, 0f, 180f, true, topLeft = Offset(c.x - r, c.y - r), size = Size(r * 2, r * 2))
         val d = r * 0.42f

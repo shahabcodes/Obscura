@@ -43,6 +43,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.shahaabapps.obscura.ui.theme.Prism
 import com.shahaabapps.obscura.ui.theme.PrismType
@@ -139,7 +141,10 @@ fun PinDots(filled: Int, total: Int = 6, accent: Color = Prism.Sun, error: Boole
     }
 }
 
-/** 3×4 keypad: digits, an optional fingerprint key and backspace. */
+/** How tall the PIN pad's keys are where there is room. */
+val PIN_KEY_HEIGHT = 68.dp
+
+/** 3×4 keypad: digits, an optional fingerprint key and backspace. Four [keyHeight]s and three gaps tall. */
 @Composable
 fun PinPad(
     onDigit: (Char) -> Unit,
@@ -147,24 +152,25 @@ fun PinPad(
     modifier: Modifier = Modifier,
     onBiometric: (() -> Unit)? = null,
     enabled: Boolean = true,
+    keyHeight: Dp = PIN_KEY_HEIGHT,
 ) {
     val rows = listOf("123", "456", "789")
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                row.forEach { digit -> PadKey(Modifier.weight(1f), digit.toString(), enabled) { onDigit(digit) } }
+                row.forEach { digit -> PadKey(Modifier.weight(1f), digit.toString(), enabled, keyHeight) { onDigit(digit) } }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (onBiometric != null) {
-                PadIcon(Modifier.weight(1f), "Unlock with fingerprint", enabled, Prism.Sun, onBiometric) {
+                PadIcon(Modifier.weight(1f), "Unlock with fingerprint", enabled, Prism.Sun, keyHeight, onBiometric) {
                     Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(30.dp))
                 }
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            PadKey(Modifier.weight(1f), "0", enabled) { onDigit('0') }
-            PadIcon(Modifier.weight(1f), "Delete digit", enabled, Prism.Paper, onDelete) {
+            PadKey(Modifier.weight(1f), "0", enabled, keyHeight) { onDigit('0') }
+            PadIcon(Modifier.weight(1f), "Delete digit", enabled, Prism.Paper, keyHeight, onDelete) {
                 Icon(Icons.AutoMirrored.Outlined.Backspace, contentDescription = null, modifier = Modifier.size(26.dp))
             }
         }
@@ -172,17 +178,19 @@ fun PinPad(
 }
 
 @Composable
-private fun PadKey(modifier: Modifier, label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun PadKey(modifier: Modifier, label: String, enabled: Boolean, height: Dp, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(68.dp),
+        modifier = modifier.height(height),
         shape = CircleShape,
         color = Prism.Surface,
         contentColor = Prism.Paper,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(label, style = PrismType.heading.copy(fontSize = PrismType.title.fontSize, fontWeight = PrismType.body.fontWeight))
+            // Large text never outgrows its key.
+            val size = with(LocalDensity.current) { minOf(PrismType.title.fontSize.toPx(), height.toPx() * 0.6f).toSp() }
+            Text(label, style = PrismType.heading.copy(fontSize = size, lineHeight = size, fontWeight = PrismType.body.fontWeight))
         }
     }
 }
@@ -193,13 +201,14 @@ private fun PadIcon(
     label: String,
     enabled: Boolean,
     tint: Color,
+    height: Dp,
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
 ) {
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(68.dp).semantics { contentDescription = label },
+        modifier = modifier.height(height).semantics { contentDescription = label },
         shape = CircleShape,
         color = Color.Transparent,
         contentColor = tint,

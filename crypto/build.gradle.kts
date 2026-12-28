@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.shahaabapps.obscura.crypto"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 29
