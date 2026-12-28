@@ -201,6 +201,8 @@ class ShredUndo @Inject constructor(
                     back -> {
                         batch = null
                         _undone.value = id
+                        // An earlier shred the lock button cut short, if the vault was opened again.
+                        clearLeftovers(mine.vault)
                         letGo()
                     }
                     // It failed with the vault still open (a full disk, say): offer it again
@@ -282,7 +284,7 @@ class ShredUndo @Inject constructor(
      */
     private suspend fun destroySetAside(vault: OpenVault): Boolean {
         while (true) {
-            if (locking === vault && taking.value > 0) return false
+            if (locking === vault && session.covered.value && taking.value > 0) return false
             // Index first and the contents after it commits, as one step a lock waits for: never
             // a file without contents, or contents without a file.
             val left = vault.whileOpen {

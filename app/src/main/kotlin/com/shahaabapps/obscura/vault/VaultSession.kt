@@ -15,6 +15,8 @@ import com.shahaabapps.obscura.crypto.WrongSecretException
 import com.shahaabapps.obscura.crypto.wipe
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.inject.Inject
 import javax.inject.Named
@@ -468,12 +470,22 @@ class VaultSession @Inject constructor(
         // with its keys still in memory.
         val vault = synchronized(changing) {
             openVault?.takeIf(test)?.also {
+                closing = CountDownLatch(1)
                 _state.value = VaultState.Locked
                 _covered.value = false
             }
         }
-        vault?.close()
+        if (vault != null) {
+            try {
+                vault.close()
+            } finally {
+                closing.countDown()
+            }
+        }
     }
+
+    /** Down to zero once the last vault to be locked has let go of its index. */
+    @Volatile private var closing = CountDownLatch(0)
 
     /** Held for the moment the open vault changes. */
     private val changing = Any()
@@ -581,6 +593,8 @@ class VaultSession @Inject constructor(
     }
 
     private fun open(keys: VaultKeys, target: VaultStore, isDecoy: Boolean) {
+        // Never two connections writing one index: a quick unlock waits for the lock to finish.
+        closing.await(5, TimeUnit.SECONDS)
         val dbKey = keys.deriveKey("index-db")
         val database = try {
             IndexDatabase.open(context, target.databaseFile, dbKey).also {

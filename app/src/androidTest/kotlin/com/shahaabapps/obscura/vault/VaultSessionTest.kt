@@ -62,6 +62,26 @@ class VaultSessionTest {
         gate.deleteKey()
     }
 
+    /** Two open copies of one index could write over each other: the first must be gone. */
+    @Test
+    fun aQuickUnlockWaitsForTheLockToFinish() = kotlinx.coroutines.runBlocking {
+        val session = newSession()
+        session.create("correct horse".toCharArray())
+        val old = session.openVault!!
+        val started = java.util.concurrent.CountDownLatch(1)
+        val finished = java.util.concurrent.atomic.AtomicBoolean()
+        val step = async(Dispatchers.IO) { old.whileOpen { started.countDown(); Thread.sleep(800); finished.set(true) } }
+        started.await()
+        val locking = async(Dispatchers.IO) { session.lock() }
+        session.state.first { it is VaultState.Locked }
+        assertEquals(UnlockResult.Success, session.unlockWithPassphrase("correct horse".toCharArray()))
+        assertTrue("opened while the last step was still writing", finished.get())
+        assertFalse(old.database.isOpen)
+        locking.await()
+        step.await()
+        session.lock()
+    }
+
     @Test
     fun createStartsUnlockedAndWritesHeader() = runTest {
         val session = newSession()
