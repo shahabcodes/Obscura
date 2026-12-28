@@ -58,14 +58,17 @@ class OpenVault internal constructor(
      * null without running it if the vault is already closed. For short steps that must finish
      * whole, like one batch of a shred: closing waits for them (briefly) instead of pulling the
      * index out from under a commit.
+     *
+     * Always off the main thread, whoever asks: a lock on the main thread waits there, so a step
+     * that needed that thread to finish would keep it waiting, with the vault still on screen.
      */
-    internal suspend fun <T> whileOpen(block: suspend () -> T): T? {
+    internal suspend fun <T> whileOpen(block: suspend () -> T): T? = withContext(Dispatchers.IO) {
         synchronized(gate) {
-            if (closed) return null
+            if (closed) return@withContext null
             busy++
         }
         try {
-            return block()
+            block()
         } finally {
             synchronized(gate) {
                 busy--

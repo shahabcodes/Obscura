@@ -1,12 +1,17 @@
 package com.shahaabapps.obscura
 
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.shahaabapps.obscura.ui.organize.AlbumsViewModel
 import com.shahaabapps.obscura.vault.FileStore
 import com.shahaabapps.obscura.vault.IncomingFile
 import com.shahaabapps.obscura.vault.UnlockResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -14,6 +19,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Locking while files are being added to an album stops the work; it never takes the app down. */
 @RunWith(AndroidJUnit4::class)
@@ -46,6 +53,32 @@ class AlbumLockTest {
             assertTrue(session.unlockWithPassphrase(fixture.PASSPHRASE.toCharArray()) == UnlockResult.Success)
         }
         assertNotNull(session.openVault!!.database.files().get(file.id))
+    }
+
+    /** A panic lock waits for a write asked for by a screen only as long as the write takes. */
+    @Test
+    fun lockingDuringAWriteFromAScreenIsQuick() {
+        val vault = session.openVault!!
+        val writing = CountDownLatch(1)
+        var done = false
+        CoroutineScope(Dispatchers.Main).launch {
+            vault.whileOpen {
+                withContext(Dispatchers.IO) {
+                    writing.countDown()
+                    Thread.sleep(200)
+                    done = true
+                }
+            }
+        }
+        assertTrue(writing.await(5, TimeUnit.SECONDS))
+        var took = 0L
+        instrumentation.runOnMainSync {
+            val from = SystemClock.elapsedRealtime()
+            session.lock()
+            took = SystemClock.elapsedRealtime() - from
+        }
+        assertTrue("the write finished first", done)
+        assertTrue("locking took $took ms", took < 1_200)
     }
 
     @Test
