@@ -6,6 +6,8 @@ import android.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -17,6 +19,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -143,6 +147,26 @@ class PhotoSearchJourneyTest {
         compose.onNodeWithText("cat shopping.txt").assertExists()
         compose.onNodeWithContentDescription("photo, IMG_0001.jpg").performClick()
         compose.waitUntilAtLeastOneExists(hasContentDescription("IMG_0001.jpg"), 10_000)
+    }
+
+    /** A photo found by what's in it leaves the results when shredded, and an undo returns it. */
+    @Test
+    fun shreddingAFoundPhotoTakesItOffTheScreenAndUndoBringsItBack() {
+        val cat = hasContentDescription("photo, IMG_0001.jpg")
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Search the vault"), 5_000)
+        compose.onNodeWithContentDescription("Search the vault").performTextInput("cat")
+        compose.waitUntilAtLeastOneExists(hasText("IN YOUR PHOTOS · 1"), 60_000)
+        compose.onNode(cat).performTouchInput { longClick() }
+        compose.waitUntilAtLeastOneExists(hasText("Shred") and !hasAnyAncestor(isDialog()), 5_000)
+        compose.onNode(hasText("Shred") and !hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Shred 1 file?"), 5_000)
+        compose.onNode(hasText("Shred") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Undo"), 5_000)
+        compose.waitUntilDoesNotExist(cat, 5_000)
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntilAtLeastOneExists(cat, 5_000)
+        compose.onNodeWithText("IN YOUR PHOTOS · 1").assertExists()
     }
 
     @Test

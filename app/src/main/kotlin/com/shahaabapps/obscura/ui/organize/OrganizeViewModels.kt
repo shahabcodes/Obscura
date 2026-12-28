@@ -130,8 +130,11 @@ class AlbumsViewModel @Inject constructor(private val session: VaultSession) : V
 
     fun moveTo(fileIds: List<String>, albumId: String?) {
         viewModelScope.launch {
-            val dao = session.openVault?.database?.files() ?: return@launch
-            fileIds.chunked(com.shahaabapps.obscura.vault.BULK_CHUNK).forEach { dao.setAlbumAll(it, albumId) }
+            val vault = session.openVault ?: return@launch
+            // Each step whole or not at all: a lock part way through stops it there.
+            fileIds.chunked(com.shahaabapps.obscura.vault.BULK_CHUNK).forEach {
+                vault.whileOpen { vault.database.files().setAlbumAll(it, albumId) } ?: return@launch
+            }
         }
     }
 

@@ -81,7 +81,8 @@ class ShredUndo @Inject constructor(
     /**
      * Takes [files] out of the vault, to be destroyed when the time to undo runs out. Whatever
      * was waiting from an earlier shred is destroyed now. Returns how many were taken; fewer than
-     * asked when the vault was locked first.
+     * asked when the vault was locked first, or when some were already gone. Asking again for files
+     * that have all gone takes nothing, and leaves an earlier shred its time to be undone.
      */
     suspend fun shred(files: List<VaultFile>, onProgress: (done: Int) -> Unit = {}): Int {
         val vault = session.openVault ?: return 0
@@ -92,6 +93,16 @@ class ShredUndo @Inject constructor(
         // In the app's own scope: the screen that asked may be closed by the shred itself.
         return scope.async {
             turn.withLock {
+                val anyLeft = try {
+                    files.chunked(BULK_CHUNK).any { some -> vault.database.files().getAll(some.map { it.id }).isNotEmpty() }
+                } catch (_: Exception) {
+                    // Locked already, or a real failure: the steps below tell which.
+                    true
+                }
+                if (!anyLeft) {
+                    letGo()
+                    return@withLock 0
+                }
                 batch?.let { finish(it) }
                 clearLeftovers(vault)
                 val mine = Batch(++lastId, vault)
@@ -178,7 +189,7 @@ class ShredUndo @Inject constructor(
      */
     suspend fun <T> settled(vault: OpenVault, block: () -> T): T = turn.withLock {
         batch?.let { finish(it) }
-        destroySetAside(vault)
+        check(destroySetAside(vault)) { "The vault was locked" }
         block()
     }
 
@@ -227,7 +238,8 @@ class ShredUndo @Inject constructor(
         if (runCatching { destroySetAside(vault) }.isSuccess) cleared = vault
     }
 
-    private suspend fun destroySetAside(vault: OpenVault) {
+    /** False when the vault closed before everything was destroyed. */
+    private suspend fun destroySetAside(vault: OpenVault): Boolean {
         while (true) {
             // Index first and the contents after it commits, as one step a lock waits for: never
             // a file without contents, or contents without a file.
@@ -236,8 +248,8 @@ class ShredUndo @Inject constructor(
                 vault.database.withTransaction { rows.forEach { vault.files.deleteRecords(it) } }
                 rows.forEach { vault.dropContents(it) }
                 rows.size
-            } ?: return
-            if (left < Shredder.BATCH) return
+            } ?: return false
+            if (left < Shredder.BATCH) return true
         }
     }
 

@@ -115,6 +115,33 @@ class ShredUndoTest {
         assertNotNull(runBlocking { vault.database.files().get(files[1].id) })
     }
 
+    /** Asked again for a file already on its way out, from a list a moment behind. */
+    @Test
+    fun shreddingTheSameFilesAgainLeavesTheUndo() {
+        val files = seal(2)
+        shred(files.take(1))
+        val first = undo.pending.value!!
+        assertEquals(0, shred(files.take(1)))
+        assertEquals("not destroyed early", 2, blobs())
+        assertEquals("still offered", first, undo.pending.value)
+        undo.undo(first.id)
+        until("back") { rows() == 2 }
+        // Nothing still holds the vault open.
+        instrumentation.runOnMainSync { undo.lockNow() }
+        assertTrue(session.state.value is VaultState.Locked)
+    }
+
+    @Test
+    fun aBackupIsNotReadiedFromAVaultThatHasClosed() {
+        shred(seal(2))
+        val was = vault
+        instrumentation.runOnMainSync { session.lock() }
+        var copied = false
+        val result = runCatching { runBlocking { undo.settled(was) { copied = true } } }
+        assertTrue(result.isFailure)
+        assertEquals(false, copied)
+    }
+
     @Test
     fun theLockButtonDestroysThemFirst() {
         shred(seal(3))

@@ -251,6 +251,10 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE id IN (:ids)")
     suspend fun getAll(ids: List<String>): List<VaultFile>
 
+    /** Which of [ids] are in the vault, again whenever that changes. At most [BULK_CHUNK] at a time. */
+    @Query("SELECT id FROM files WHERE id IN (:ids)")
+    fun observePresent(ids: List<String>): Flow<List<String>>
+
     /** The ids of every file of these kinds (by name, as stored). */
     @Query("SELECT id FROM files WHERE kind IN (:kinds)")
     suspend fun idsOfKinds(kinds: List<String>): List<String>

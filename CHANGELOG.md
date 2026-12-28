@@ -11,7 +11,7 @@ section as the GitHub release notes.
 ## [0.24.0] - 2026-12-28
 
 ### Added
-- **Undo after shredding.** Shredded files leave the vault at once, and for ten seconds an Undo button brings them back with their album, favourite and everything else. Then their keys and contents are destroyed as before. Locking ends the ten seconds early: files still waiting are destroyed behind the lock screen before the vault closes. Backing up ends them early too, so a backup never holds a file you have shredded. A panic lock doesn't wait for anything, and neither does the app being closed or killed: files caught by either are destroyed the next time that vault is unlocked, and can't be brought back. It works everywhere you can shred, including Duplicates.
+- **Undo after shredding.** Shredded files leave the vault at once, and for ten seconds an Undo button brings them back with their album, favourite and everything else. Then their keys and contents are destroyed as before. Locking ends the ten seconds early: files still waiting are destroyed behind the lock screen before the vault closes. Backing up ends them early too, so a backup never holds a file you shredded before starting it. A panic lock doesn't wait for anything, and neither does the app being closed or killed: files caught by either are destroyed the next time that vault is unlocked, and can't be brought back. It works everywhere you can shred, including Duplicates.
 - **The same select bar everywhere.** Holding a file in an album, Favourites or search results now offers what the gallery does: share, save a copy, album, favourite, split and shred, with Select all. Documents and audio can be selected too. In albums you can also drag across tiles.
 - **Videos pick up where you stopped.** A video of a minute or more starts where you left it, with a Start over button, also when it plays by itself after another. The place is kept in the encrypted index and is destroyed with the file.
 - **Volume and mute beside the video.** A bar turns the app's volume up and down, and one tap mutes it or brings it back.
@@ -28,6 +28,7 @@ section as the GitHub release notes.
 - Turning the phone in split view paused every video and sent it back to the start. They now keep playing from where they were.
 - Turning the phone put a video's playback speed back to normal.
 - In Search, files selected before changing the filter or the words still counted once they were off the screen. Only what's on screen counts and is acted on.
+- Locking part way through moving many files into an album could close the app.
 - What was typed in Search, and anything selected there or in an album, is now cleared whenever the vault locks.
 - If work finished while a system file picker was still open and a lock was due, the vault stayed open behind the lock screen until the picker closed. It now locks as soon as the work ends.
 
