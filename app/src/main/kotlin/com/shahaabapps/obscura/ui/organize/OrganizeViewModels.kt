@@ -11,6 +11,7 @@ import com.shahaabapps.obscura.vault.VaultFile
 import com.shahaabapps.obscura.vault.VaultSession
 import com.shahaabapps.obscura.vault.VaultState
 import com.shahaabapps.obscura.vault.likePattern
+import com.shahaabapps.obscura.vault.OpenVault
 import com.shahaabapps.obscura.vault.whileOpen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -113,28 +114,37 @@ class AlbumsViewModel @Inject constructor(private val session: VaultSession) : V
 
     fun create(name: String, color: Long, thenAdd: List<String> = emptyList()) {
         viewModelScope.launch {
-            val db = session.openVault?.database ?: return@launch
+            val vault = session.openVault ?: return@launch
             val album = Album(FileStore.newId(), name.trim().ifEmpty { "Untitled album" }, color, System.currentTimeMillis())
-            db.albums().insert(album)
-            thenAdd.forEach { db.files().setAlbum(it, album.id) }
+            vault.whileOpen { vault.database.albums().insert(album) } ?: return@launch
+            addAll(vault, thenAdd, album.id)
         }
     }
 
     fun rename(id: String, name: String, color: Long) {
-        viewModelScope.launch { session.openVault?.database?.albums()?.update(id, name.trim().ifEmpty { "Untitled album" }, color) }
+        viewModelScope.launch {
+            val vault = session.openVault ?: return@launch
+            vault.whileOpen { vault.database.albums().update(id, name.trim().ifEmpty { "Untitled album" }, color) }
+        }
     }
 
     fun delete(id: String) {
-        viewModelScope.launch { session.openVault?.database?.albums()?.delete(id) }
+        viewModelScope.launch {
+            val vault = session.openVault ?: return@launch
+            vault.whileOpen { vault.database.albums().delete(id) }
+        }
     }
 
     fun moveTo(fileIds: List<String>, albumId: String?) {
         viewModelScope.launch {
-            val vault = session.openVault ?: return@launch
-            // Each step whole or not at all: a lock part way through stops it there.
-            fileIds.chunked(com.shahaabapps.obscura.vault.BULK_CHUNK).forEach {
-                vault.whileOpen { vault.database.files().setAlbumAll(it, albumId) } ?: return@launch
-            }
+            addAll(session.openVault ?: return@launch, fileIds, albumId)
+        }
+    }
+
+    /** Each step whole or not at all: a lock part way through stops it there. */
+    private suspend fun addAll(vault: OpenVault, fileIds: List<String>, albumId: String?) {
+        fileIds.chunked(com.shahaabapps.obscura.vault.BULK_CHUNK).forEach {
+            vault.whileOpen { vault.database.files().setAlbumAll(it, albumId) } ?: return
         }
     }
 

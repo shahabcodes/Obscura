@@ -145,7 +145,10 @@ class GalleryViewModel @Inject constructor(
     suspend fun display(file: VaultFile, maxSide: Int): Bitmap? = session.openVault?.thumbnails?.display(file, maxSide)
 
     fun setFavorite(file: VaultFile, favorite: Boolean) {
-        viewModelScope.launch { session.openVault?.database?.files()?.setFavorite(file.id, favorite) }
+        viewModelScope.launch {
+            val vault = session.openVault ?: return@launch
+            vault.whileOpen { vault.database.files().setFavorite(file.id, favorite) }
+        }
     }
 
     // ---- Multi-select ----

@@ -159,7 +159,10 @@ class LibraryViewModel @Inject constructor(
 
     /** Only the flag on the file's own index entry changes: nothing is copied. */
     fun setFavorite(file: VaultFile, favorite: Boolean) {
-        viewModelScope.launch { session.openVault?.database?.files()?.setFavorite(file.id, favorite) }
+        viewModelScope.launch {
+            val vault = session.openVault ?: return@launch
+            vault.whileOpen { vault.database.files().setFavorite(file.id, favorite) }
+        }
     }
 
     /** The same short-lived share links the photo viewer hands out, which stop working on lock. */

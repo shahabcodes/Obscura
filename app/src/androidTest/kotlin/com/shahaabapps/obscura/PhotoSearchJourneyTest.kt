@@ -167,6 +167,19 @@ class PhotoSearchJourneyTest {
         compose.onNodeWithText("Undo").performClick()
         compose.waitUntilAtLeastOneExists(cat, 5_000)
         compose.onNodeWithText("IN YOUR PHOTOS · 1").assertExists()
+
+        // The same when the search ran again in between, without the photo.
+        compose.onNode(cat).performTouchInput { longClick() }
+        compose.waitUntilAtLeastOneExists(hasText("Shred"), 5_000)
+        compose.onNode(hasText("Shred") and !hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Shred 1 file?"), 5_000)
+        compose.onNode(hasText("Shred") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntilDoesNotExist(cat, 5_000)
+        compose.onNodeWithText("Top 10").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("IN YOUR PHOTOS · NOTHING CLOSE"), 3_000)
+        Thread.sleep(1_000)
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntilAtLeastOneExists(cat, 5_000)
     }
 
     @Test

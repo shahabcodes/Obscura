@@ -56,6 +56,7 @@ class PhotoSearchViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val session: VaultSession,
     private val indexer: SimilarIndexer,
+    shredder: com.shahaabapps.obscura.vault.ShredUndo,
 ) : ViewModel() {
     val query = MutableStateFlow("")
 
@@ -79,7 +80,8 @@ class PhotoSearchViewModel @Inject constructor(
     // Results are refreshed every so often while the scan reads more files, and when it ends.
     private val scanStep = indexer.progress.map { it.running to it.done / REFRESH_EVERY }.distinctUntilChanged()
 
-    private val found = combine(query.debounce(350), session.state, scanStep, options) { q, s, _, o -> Triple(q, s, o) }
+    // Looked for again after an undo too: a search made since the shred never saw those files.
+    private val found = combine(query.debounce(350), session.state, scanStep, options, shredder.undone) { q, s, _, o, _ -> Triple(q, s, o) }
         .mapLatest { (q, s, o) ->
             val vault = (s as? VaultState.Unlocked)?.vault
             val words = q.trim()

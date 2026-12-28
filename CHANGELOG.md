@@ -28,7 +28,7 @@ section as the GitHub release notes.
 - Turning the phone in split view paused every video and sent it back to the start. They now keep playing from where they were.
 - Turning the phone put a video's playback speed back to normal.
 - In Search, files selected before changing the filter or the words still counted once they were off the screen. Only what's on screen counts and is acted on.
-- Locking part way through moving many files into an album could close the app.
+- Locking part way through adding many files to an album, new or not, could close the app.
 - What was typed in Search, and anything selected there or in an album, is now cleared whenever the vault locks.
 - If work finished while a system file picker was still open and a lock was due, the vault stayed open behind the lock screen until the picker closed. It now locks as soon as the work ends.
 
