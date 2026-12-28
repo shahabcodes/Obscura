@@ -1,6 +1,7 @@
 package com.shahaabapps.obscura.vault
 
 import androidx.room.withTransaction
+import com.shahaabapps.obscura.export.ShareGrants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +37,7 @@ import javax.inject.Singleton
 class ShredUndo @Inject constructor(
     private val session: VaultSession,
     private val autoLock: AutoLock,
+    private val shares: ShareGrants,
 ) {
     /** What can still be undone. [id] tells one shred from the next. */
     data class Pending(val id: Long, val count: Int)
@@ -59,6 +61,9 @@ class ShredUndo @Inject constructor(
 
     /** Shreds still taking files out of the lists. Each is seen through before the lock button locks. */
     private val taking = MutableStateFlow(0)
+
+    /** The vault the lock button is waiting to close. */
+    @Volatile private var locking: OpenVault? = null
 
     /** The vault already cleared of anything set aside before it was opened. */
     private var cleared: OpenVault? = null
@@ -124,6 +129,7 @@ class ShredUndo @Inject constructor(
             }
             if (!anyLeft) {
                 // Anything a failed clean-up left behind gets another try.
+                doneTaking()
                 if (batch == null) clearLeftovers(vault)
                 letGo()
                 return@withLock 0
@@ -219,12 +225,13 @@ class ShredUndo @Inject constructor(
     }
 
     /**
-     * The lock button. The lock screen goes up at once. Files still being taken out of the lists
+     * The lock button. The lock screen goes up and shared files are cut off at once. Files still being taken out of the lists
      * are seen through, so everything asked for is shredded; destroying their contents is then
      * given [LOCK_WAIT_MS] before the vault closes with or without it. What is left is set aside
      * as after a panic lock: out of reach, and destroyed at the next unlock.
      */
     fun lockNow() {
+        shares.revokeAll()
         val vault = session.openVault
         // Not [pending], which is empty while files are still being taken or destroyed.
         if (vault == null || outstanding.get() == 0) {
@@ -232,12 +239,14 @@ class ShredUndo @Inject constructor(
             return
         }
         session.cover()
+        locking = vault
         scope.launch {
             taking.first { it == 0 }
             val ending = scope.launch { turn.withLock { batch?.let { finish(it) } } }
             withTimeoutOrNull(lockWaitMs) { ending.join() }
             // Unless it locked and was opened again meanwhile, or the user unlocked the cover.
             session.lockCovered(vault)
+            if (locking === vault) locking = null
         }
     }
 
@@ -247,7 +256,7 @@ class ShredUndo @Inject constructor(
         _pending.value = null
         batch = null
         try {
-            destroySetAside(mine.vault)
+            if (!destroySetAside(mine.vault)) cleared = null
         } catch (_: Exception) {
             // Locked part way through, or it failed: the next shred or unlock finishes it.
             cleared = null
@@ -264,12 +273,16 @@ class ShredUndo @Inject constructor(
     /** Destroys what a panic lock, or the app being killed, left set aside. Once per unlock. */
     private suspend fun clearLeftovers(vault: OpenVault) {
         if (cleared === vault) return
-        if (runCatching { destroySetAside(vault) }.isSuccess) cleared = vault
+        if (runCatching { destroySetAside(vault) }.getOrDefault(false)) cleared = vault
     }
 
-    /** False when the vault closed before everything was destroyed. */
+    /**
+     * False when it stopped before everything was destroyed: the vault closed, or the lock button
+     * is waiting for files still to be taken, which come first. Their own clean-up does the rest.
+     */
     private suspend fun destroySetAside(vault: OpenVault): Boolean {
         while (true) {
+            if (locking === vault && taking.value > 0) return false
             // Index first and the contents after it commits, as one step a lock waits for: never
             // a file without contents, or contents without a file.
             val left = vault.whileOpen {

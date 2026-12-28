@@ -127,6 +127,8 @@ class ShredUndoTest {
         assertEquals("still offered", first, undo.pending.value)
         undo.undo(first.id)
         until("back") { rows() == 2 }
+        until("the undo is over") { undo.undone.value == first.id }
+        Thread.sleep(200)
         // Nothing still holds the vault open.
         instrumentation.runOnMainSync { undo.lockNow() }
         assertTrue(session.state.value is VaultState.Locked)
@@ -175,6 +177,23 @@ class ShredUndoTest {
         assertTrue("some were still to be destroyed", blobs() > 0)
         assertTrue(runBlocking { session.unlockWithPassphrase(fixture.PASSPHRASE.toCharArray()) } == com.shahaabapps.obscura.vault.UnlockResult.Success)
         assertEquals("none come back", 0, rows())
+        until("destroyed on unlocking") { blobs() == 0 && waiting() == 0 }
+    }
+
+    /** A second shred waits for the first to be destroyed; the lock button doesn't wait for all of it. */
+    @Test
+    fun theLockButtonIsNotHeldUpByAnEarlierShred() {
+        val files = seal(1_500)
+        shred(files.drop(1))
+        undo.lockWaitMs = 0
+        val second = Thread { runBlocking { undo.shred(files.take(1)) } }.apply { start() }
+        until("the first is being destroyed") { blobs() < 1_490 }
+        instrumentation.runOnMainSync { undo.lockNow() }
+        second.join()
+        until("locked") { session.state.value is VaultState.Locked }
+        assertTrue("locked before the first was all destroyed", blobs() > 0)
+        assertTrue(runBlocking { session.unlockWithPassphrase(fixture.PASSPHRASE.toCharArray()) } == com.shahaabapps.obscura.vault.UnlockResult.Success)
+        assertEquals("both shreds were seen through", 0, rows())
         until("destroyed on unlocking") { blobs() == 0 && waiting() == 0 }
     }
 

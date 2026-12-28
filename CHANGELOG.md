@@ -11,7 +11,7 @@ section as the GitHub release notes.
 ### Changed
 - **The Lock now button closes the vault sooner.** Apps still reading a file you shared are cut off as soon as you press it. If a big shred is still being destroyed, the vault now waits five seconds at most before closing; anything left is out of reach and is destroyed the next time that vault is unlocked, as after a panic lock.
 - With the phone held sideways, Search puts its filters beside the box and shows more photos to a row, so the first results are in view instead of under the tab bar.
-- Updated the encryption libraries: SQLCipher 4.22.0, Tink 1.24.0 and Bouncy Castle 1.87. Vaults and backups keep the same format, and tests check that keys and files made with the old versions still open.
+- Updated the encryption libraries: SQLCipher 4.13.0, Tink 1.24.0 and Bouncy Castle 1.87. Vaults and backups keep the same format, and tests check that keys and files made with the old versions still open.
 
 ### Fixed
 - The PIN screen didn't fit with the phone held sideways: most of the keys were off the screen. The pad now sits beside the rest, and on short screens the lock screen scrolls.

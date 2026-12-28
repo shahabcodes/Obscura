@@ -120,7 +120,6 @@ class SecurityViewModel @Inject constructor(
     private val backups: BackupManager,
     private val playback: PlaybackSettings,
     private val shredUndo: com.shahaabapps.obscura.vault.ShredUndo,
-    private val shareGrants: com.shahaabapps.obscura.export.ShareGrants,
 ) : ViewModel() {
 
     /** The app's own volume, 0 to 1, on top of the phone's. */
@@ -249,11 +248,7 @@ class SecurityViewModel @Inject constructor(
         }
     }
 
-    /** Apps still reading a shared file are cut off now, even if the vault closes a moment later. */
-    fun lockNow() {
-        shareGrants.revokeAll()
-        shredUndo.lockNow()
-    }
+    fun lockNow() = shredUndo.lockNow()
 
     fun showMessage(text: String?) = _state.update { it.copy(message = text) }
 
