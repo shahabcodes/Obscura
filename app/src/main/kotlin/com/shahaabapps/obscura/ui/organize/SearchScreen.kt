@@ -39,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,7 +47,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,8 +57,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -93,6 +98,7 @@ fun SearchScreen(
     val results by viewModel.results.collectAsStateWithLifecycle()
     val looks by photos.matches.collectAsStateWithLifecycle()
     val scan by photos.progress.collectAsStateWithLifecycle()
+    val searching by photos.searching.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(query) { photos.query.value = query }
@@ -112,6 +118,7 @@ fun SearchScreen(
     }
     val pictures = kind.kinds == null || FileKind.PHOTO in kind.kinds!! || FileKind.VIDEO in kind.kinds!!
     val shownLooks = if (!pictures || looks.query != query) emptyList() else looks.files.filter { kind.kinds == null || it.kind in kind.kinds!! }
+    val looking = pictures && typing && (searching || scan.running || looks.query != query)
     val picked by selection.ids.collectAsStateWithLifecycle()
     // Everything on screen a pick could be among: photo matches first, then names.
     val onScreen = remember(shownLooks, results.files) { (shownLooks + results.files).distinctBy { it.id } }
@@ -164,13 +171,18 @@ fun SearchScreen(
         }
         when {
             query.isBlank() -> Hint("Search runs inside the encrypted index on this phone. Type a name, or describe what's in a photo or video. Nothing is sent anywhere.")
-            results.searched && results.files.isEmpty() && shownLooks.isEmpty() && !(pictures && typing && (scan.running || looks.query != query)) ->
+            results.searched && results.files.isEmpty() && shownLooks.isEmpty() && !looking ->
                 EmptyState("No matches.", Modifier.verticalScroll(rememberScrollState()).padding(top = if (short) 0.dp else 12.dp, bottom = 100.dp), text = "Nothing sealed matches \"${query.trim()}\".", picture = !short)
             else -> LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 200.dp else 120.dp)) {
                 if (pictures && typing) {
                     if (!onlyFiles) {
-                        item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, query, photos) }
+                        item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, searching, query, photos) }
                         if (!short) item(key = "looks-options") { LooksOptions(order, top, photos) }
+                    }
+                    if (looking && shownLooks.isEmpty()) {
+                        item(key = "looks-loading") {
+                            Loading(if (scan.running) "Reading your photos and videos. Matches show here as they're found." else "Looking through your photos and videos…", short)
+                        }
                     }
                     items(shownLooks.chunked(perRow), key = { row -> "looks-" + row.first().id }) { row ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -191,6 +203,9 @@ fun SearchScreen(
                             repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
+                }
+                if (!(pictures && typing) && (!results.searched || results.query != query)) {
+                    item(key = "names-loading") { Loading("Searching…", short) }
                 }
                 if (results.files.isNotEmpty()) {
                     item(key = "names-header") {
@@ -213,15 +228,41 @@ fun SearchScreen(
     }
 }
 
+/** Something is being looked for and there is nothing to show yet. Waits a moment, so a quick search never flickers. */
+@Composable
+private fun Loading(text: String, short: Boolean) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(200)
+        shown = true
+    }
+    if (!shown) return
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = if (short) 8.dp else 32.dp, horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(Modifier.size(if (short) 28.dp else 40.dp), color = Prism.Sun, trackColor = Prism.Surface, strokeWidth = 4.dp)
+        Text(
+            text,
+            style = PrismType.body,
+            color = Prism.Paper,
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
 /** What the photo search found, and how much of the vault it has read so far. */
 @Composable
-private fun LooksHeader(looks: PhotoMatches, count: Int, scan: SimilarIndexer.Progress, query: String, photos: PhotoSearchViewModel) {
+private fun LooksHeader(looks: PhotoMatches, count: Int, scan: SimilarIndexer.Progress, searching: Boolean, query: String, photos: PhotoSearchViewModel) {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
         val current = looks.query == query && looks.searched
         Text(
             when {
                 !current -> "IN YOUR PHOTOS · LOOKING…"
                 looks.failed -> "IN YOUR PHOTOS · UNAVAILABLE"
+                // Not said until every photo has been looked at.
+                count == 0 && (scan.running || searching) -> "IN YOUR PHOTOS · LOOKING…"
                 count == 0 -> "IN YOUR PHOTOS · NOTHING CLOSE"
                 else -> "IN YOUR PHOTOS · %,d".format(count)
             },
@@ -260,6 +301,15 @@ private fun LooksHeader(looks: PhotoMatches, count: Int, scan: SimilarIndexer.Pr
                     drawStopIndicator = {},
                 )
             }
+        }
+        // Results from before a new word, filter or order stay up while the new ones are found.
+        if (count > 0 && !scan.running && (searching || !current)) {
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).semantics { contentDescription = "Updating results" },
+                color = Prism.Sun,
+                trackColor = Prism.Surface,
+            )
         }
     }
 }

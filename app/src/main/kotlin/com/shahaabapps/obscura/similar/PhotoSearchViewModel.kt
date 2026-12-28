@@ -80,13 +80,26 @@ class PhotoSearchViewModel @Inject constructor(
     // Results are refreshed every so often while the scan reads more files, and when it ends.
     private val scanStep = indexer.progress.map { it.running to it.done / REFRESH_EVERY }.distinctUntilChanged()
 
+    /** True while a search is being worked out, a change of filter or order included. */
+    private val _searching = MutableStateFlow(false)
+    val searching: StateFlow<Boolean> = _searching
+
     // Looked for again after an undo too: a search made since the shred never saw those files.
     private val found = combine(query.debounce(350), session.state, scanStep, options, shredder.undone) { q, s, _, o, _ -> Triple(q, s, o) }
         .mapLatest { (q, s, o) ->
             val vault = (s as? VaultState.Unlocked)?.vault
             val words = q.trim()
             if (vault == null) releaseModel()
-            if (vault == null || words.length < MIN_LENGTH) PhotoMatches(q) else search(vault, q, words, o)
+            if (vault == null || words.length < MIN_LENGTH) {
+                PhotoMatches(q)
+            } else {
+                _searching.value = true
+                try {
+                    search(vault, q, words, o)
+                } finally {
+                    _searching.value = false
+                }
+            }
         }
 
     /** What was found, less anything shredded since; an undo brings it back in its place. */

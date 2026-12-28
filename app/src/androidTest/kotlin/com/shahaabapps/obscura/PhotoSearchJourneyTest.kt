@@ -98,6 +98,23 @@ class PhotoSearchJourneyTest {
         wipe()
     }
 
+    /** Something moves while photos are read and looked through, and nothing is ruled out early. */
+    @Test
+    fun aSearchShowsItIsLoadingUntilItIsDone() {
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Search the vault"), 5_000)
+        val spinner = androidx.compose.ui.test.hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate)
+        var early = false
+        compose.onNodeWithContentDescription("Search the vault").performTextInput("cat")
+        compose.waitUntilAtLeastOneExists(spinner, 10_000)
+        compose.waitUntil(60_000) {
+            early = early || compose.onAllNodes(hasText("NOTHING CLOSE", substring = true)).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText("IN YOUR PHOTOS · 1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue("said nothing was close while still looking", !early)
+        compose.waitUntilDoesNotExist(spinner, 10_000)
+    }
+
     /**
      * The screen going off while the search scan holds the vault open puts the lock screen up at
      * once: nothing of the vault shows until the passphrase is typed, though the scan keeps its
