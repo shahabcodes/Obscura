@@ -131,13 +131,16 @@ fun EmptyState(
     title: String,
     modifier: Modifier = Modifier,
     text: String? = null,
+    picture: Boolean = true,
     action: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(width = 200.dp, height = 150.dp).prismBlock(Prism.Mint, 28), contentAlignment = Alignment.Center) {
-            MotionArt(Motion.EMPTY, Modifier.size(width = 168.dp, height = 144.dp))
+        if (picture) {
+            Box(Modifier.size(width = 200.dp, height = 150.dp).prismBlock(Prism.Mint, 28), contentAlignment = Alignment.Center) {
+                MotionArt(Motion.EMPTY, Modifier.size(width = 168.dp, height = 144.dp))
+            }
+            Spacer(Modifier.height(18.dp))
         }
-        Spacer(Modifier.height(18.dp))
         Text(title, style = PrismType.heading, color = Prism.Paper, textAlign = TextAlign.Center)
         if (text != null) {
             Spacer(Modifier.height(6.dp))

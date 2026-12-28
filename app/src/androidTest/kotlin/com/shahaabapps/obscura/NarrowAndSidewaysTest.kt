@@ -11,7 +11,10 @@ import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -62,9 +65,9 @@ class NarrowAndSidewaysTest {
         fixture.wipe()
     }
 
-    private fun narrowWithLargeText(scale: String) {
+    private fun narrowWithLargeText(scale: String, widthDp: Int = 320) {
         val width = Regex("""(\d+)x\d+""").find(TestScreen.shell("wm size"))!!.groupValues[1].toInt()
-        TestScreen.shell("wm density ${width * 160 / 320}")
+        TestScreen.shell("wm density ${width * 160 / widthDp}")
         TestScreen.shell("settings put system font_scale $scale")
         Thread.sleep(2_000)
     }
@@ -77,11 +80,13 @@ class NarrowAndSidewaysTest {
 
     /** Whole and on screen, not merely composed or cut off at an edge. */
     private fun whole(node: SemanticsNode, what: String) {
-        val screen = instrumentation.targetContext.resources.displayMetrics
+        var width = 0
+        var height = 0
+        scenario!!.onActivity { it.windowManager.currentWindowMetrics.bounds.let { b -> width = b.width(); height = b.height() } }
         val at = node.positionOnScreen
         val shown = node.boundsInWindow
         assertTrue("$what is cut off: ${node.size} but $shown shows", shown.height >= node.size.height - 1 && shown.width >= node.size.width - 1)
-        assertTrue("$what is off the screen at $at", at.x >= 0 && at.y >= 0 && at.y + node.size.height <= minOf(screen.widthPixels, screen.heightPixels) + 200)
+        assertTrue("$what is off the screen at $at", at.x >= 0 && at.y >= 0 && at.x + node.size.width <= width && at.y + node.size.height <= height)
     }
 
     @Test
@@ -135,6 +140,86 @@ class NarrowAndSidewaysTest {
         // The options scrolled in with the results still work.
         compose.onNodeWithText("Videos").performClick()
         compose.waitUntilDoesNotExist(hasContentDescription("photo, p1.jpg"), 10_000)
+    }
+
+    /** Words that don't fit give way to icons: Shred was simply missing from the bar before. */
+    private fun everyActionShowsWhileSelecting(widthDp: Int, scale: String) {
+        narrowWithLargeText(scale, widthDp)
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitUntilAtLeastOneExists(hasText("Photos"), 20_000)
+        compose.onNodeWithText("Photos").performClick()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("p11.jpg", substring = true), 10_000)
+        compose.onNode(hasContentDescription("p11.jpg", substring = true)).performTouchInput { longClick() }
+        val shred = hasText("Shred") or hasContentDescription("Shred")
+        compose.waitUntilAtLeastOneExists(shred, 10_000)
+        for (action in listOf("Share", "Save copy", "Album", "Favourite", "Split", "Shred")) {
+            val node = compose.onNode((hasText(action) or hasContentDescription(action)) and androidx.compose.ui.test.hasClickAction())
+            node.assertIsDisplayed()
+            whole(node.fetchSemanticsNode(), action)
+            assertTrue("$action is wide enough to tap", node.fetchSemanticsNode().size.width > 0)
+        }
+        val tiles = compose.onAllNodes(hasContentDescription(".jpg", substring = true)).fetchSemanticsNodes()
+        assertTrue("photos stay in view to pick from", tiles.count { it.boundsInWindow.height >= it.size.height - 1 && it.size.height > 0 } >= 3)
+        compose.onNode(shred and androidx.compose.ui.test.hasClickAction()).performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Shred 1", substring = true), 10_000)
+    }
+
+    @Test
+    fun everyActionShowsOnANarrowScreen() = everyActionShowsWhileSelecting(320, "1.0")
+
+    @Test
+    fun everyActionShowsWithLargerText() = everyActionShowsWhileSelecting(360, "1.3")
+
+    @Test
+    fun everyActionShowsWithDoubleTextOnANarrowScreen() = everyActionShowsWhileSelecting(320, "2.0")
+
+    @Test
+    fun thePinScreenLinksStayOnOneLineEachWithLargeText() {
+        runBlocking { session.setPin("246810".toCharArray()) }
+        instrumentation.runOnMainSync { session.lock() }
+        narrowWithLargeText("1.3", 360)
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitUntilAtLeastOneExists(hasText("Use passphrase"), 20_000)
+        for (link in listOf("Use passphrase", "Forgot? Use recovery key")) {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(link, useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertEquals("$link on one line", 1, layouts.single().lineCount)
+        }
+        compose.onNodeWithText("Use passphrase").performScrollTo().performClick()
+        compose.waitUntilDoesNotExist(hasText("Enter your 6-digit PIN"), 10_000)
+    }
+
+    @Test
+    fun aPinCanBeChosenInSettingsSideways() {
+        sideways()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Settings"), 20_000)
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Set a PIN"), 10_000)
+        compose.onNodeWithText("Set a PIN").performClickAnyway()
+        compose.waitUntilAtLeastOneExists(hasText("Choose a new 6-digit PIN"), 10_000)
+        Thread.sleep(1_000)
+        for (key in listOf("1", "7", "8", "9", "0")) whole(compose.onNodeWithText(key).fetchSemanticsNode(), key)
+        whole(compose.onNodeWithContentDescription("Delete digit").fetchSemanticsNode(), "Delete")
+        for (digit in "789012") compose.onNodeWithText(digit.toString()).performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Repeat the new PIN"), 5_000)
+        for (digit in "789012") compose.onNodeWithText(digit.toString()).performClick()
+        compose.waitUntil(15_000) { session.hasPin() }
+    }
+
+    @Test
+    fun noMatchesShowsAboveTheTabsSideways() {
+        sideways()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Search"), 20_000)
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasSetTextAction(), 10_000)
+        compose.onNodeWithText("Docs").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("zzqqxx")
+        scenario!!.onActivity { it.window.insetsController!!.hide(android.view.WindowInsets.Type.ime()) }
+        compose.waitUntilAtLeastOneExists(hasText("No matches."), 10_000)
+        Thread.sleep(2_500) // the keyboard sliding away
+        val tabs = compose.onNode(hasContentDescription("Search") and isSelectable()).fetchSemanticsNode().boundsInRoot
+        val text = compose.onNodeWithText("Nothing sealed matches", substring = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("the message ends at ${text.bottom}, the tabs start at ${tabs.top}", text.height > 0 && text.bottom <= tabs.top)
     }
 
     /** The lock button cuts off a shared file at once, though the vault still has shredding to finish. */

@@ -1,23 +1,11 @@
 package com.shahaabapps.obscura.ui.security
 
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material.icons.outlined.DeleteForever
-import androidx.compose.material.icons.outlined.VpnKey
-import androidx.compose.material.icons.outlined.Password
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
-import androidx.compose.material.icons.outlined.Backup
-import androidx.compose.material.icons.outlined.TheaterComedy
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,8 +22,19 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.Password
+import androidx.compose.material.icons.outlined.TheaterComedy
+import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -58,15 +57,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shahaabapps.obscura.ui.components.PIN_KEY_HEIGHT
 import com.shahaabapps.obscura.ui.components.PillButton
 import com.shahaabapps.obscura.ui.components.PinDots
 import com.shahaabapps.obscura.ui.components.PinPad
@@ -427,13 +430,14 @@ private fun PinSheet(onDone: (String) -> Unit) {
     var second by remember { mutableStateOf("") }
     var mismatch by remember { mutableStateOf(false) }
     val confirming = first.length == 6
-    Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val prompt: @Composable () -> Unit = {
         Text(if (confirming) "Repeat the new PIN" else "Choose a new 6-digit PIN", style = PrismType.heading, color = Prism.Paper)
         Spacer(Modifier.height(18.dp))
         PinDots(filled = if (confirming) second.length else first.length, error = mismatch)
         Spacer(Modifier.height(8.dp))
         Text(if (mismatch) "PINs didn't match. Start again." else " ", style = PrismType.body, color = Prism.Orange)
-        Spacer(Modifier.height(12.dp))
+    }
+    val pad: @Composable (Dp) -> Unit = { keyHeight ->
         PinPad(
             onDigit = { d ->
                 mismatch = false
@@ -450,7 +454,25 @@ private fun PinSheet(onDone: (String) -> Unit) {
                 }
             },
             onDelete = { if (confirming && second.isNotEmpty()) second = second.dropLast(1) else if (!confirming) first = first.dropLast(1) },
+            keyHeight = keyHeight,
         )
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+        if (maxWidth > maxHeight) {
+            // Held sideways: the pad beside the words, or its last rows would be off the screen.
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { prompt() }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                    pad(((this@BoxWithConstraints.maxHeight - 48.dp) / 4).coerceIn(40.dp, PIN_KEY_HEIGHT))
+                }
+            }
+        } else {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                prompt()
+                Spacer(Modifier.height(12.dp))
+                pad(PIN_KEY_HEIGHT)
+            }
+        }
     }
 }
 

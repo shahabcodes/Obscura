@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,7 +42,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import com.shahaabapps.obscura.ui.components.SensitiveRegion
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -56,6 +57,7 @@ import com.shahaabapps.obscura.ui.components.PinDots
 import com.shahaabapps.obscura.ui.components.PinPad
 import com.shahaabapps.obscura.ui.components.RoundIconButton
 import com.shahaabapps.obscura.ui.components.SecretField
+import com.shahaabapps.obscura.ui.components.SensitiveRegion
 import com.shahaabapps.obscura.ui.components.prismBlock
 import com.shahaabapps.obscura.ui.components.showBiometricPrompt
 import com.shahaabapps.obscura.ui.setup.SealingIndicator
@@ -102,6 +104,7 @@ fun UnlockScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PinUnlockContent(
     state: UnlockUiState,
@@ -183,7 +186,8 @@ private fun PinUnlockContent(
                     pad(PIN_KEY_HEIGHT)
                 }
                 Spacer(Modifier.weight(1f))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                // One under the other where large text leaves no room for both.
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = onUseRecovery) { Text("Forgot? Use recovery key", style = PrismType.body, color = Prism.Muted) }
                     TextButton(onClick = onUsePassphrase) { Text("Use passphrase", style = PrismType.body, color = Prism.Sun) }
                 }

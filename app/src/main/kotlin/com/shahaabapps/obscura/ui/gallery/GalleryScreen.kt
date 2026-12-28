@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -45,13 +46,13 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,15 +75,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shahaabapps.obscura.ui.components.DecryptingIndicator
@@ -192,7 +195,7 @@ fun GalleryScreen(
                         }
                     }
                 }
-                if (cramped) Column { GalleryTitle(state.totalMedia) }
+                if (cramped && config.screenHeightDp >= 600) Column { GalleryTitle(state.totalMedia) }
             }
             if (state.flat.isNotEmpty()) {
                 // Side by side in equal halves, or as wide as their names and scrolling.
@@ -706,16 +709,25 @@ enum class BulkAction { SHARE, EXPORT, SHRED }
 
 @Composable
 internal fun SelectionHeader(count: Int, allSelected: Boolean, onClose: () -> Unit, onSelectAll: () -> Unit, hint: String = "TAP, OR DRAG ACROSS TILES") {
+    // Wrapped word by word, the words would push the files being picked off a narrow screen.
+    val config = LocalConfiguration.current
+    val compact = config.screenWidthDp / config.fontScale < 340f
     Row(verticalAlignment = Alignment.CenterVertically) {
         RoundIconButton(Icons.Outlined.Close, "Stop selecting", onClose)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(if (count == 0) "Select items" else "%,d selected".format(count), style = PrismType.title, color = Prism.Paper)
-            Text(hint, style = PrismType.label, color = Prism.Muted)
+            val label = if (count == 0) "Select items" else "%,d selected".format(count)
+            if (compact) {
+                Text("%,d".format(count), Modifier.semantics { contentDescription = label }, style = PrismType.title, color = Prism.Paper, maxLines = 1)
+            } else {
+                Text(label, style = PrismType.title, color = Prism.Paper)
+                Text(hint, style = PrismType.label, color = Prism.Muted)
+            }
         }
         Surface(onClick = onSelectAll, shape = CircleShape, color = Prism.Paper, contentColor = Prism.Ink, modifier = Modifier.height(44.dp)) {
             Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                Text(if (allSelected) "Deselect all" else "Select all", style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight))
+                val label = if (allSelected) "Deselect all" else "Select all"
+                Text(if (!compact) label else if (allSelected) "None" else "All", Modifier.semantics { contentDescription = label }, style = PrismType.body.copy(fontWeight = PrismType.button.fontWeight))
             }
         }
     }
@@ -733,31 +745,47 @@ internal fun SelectionActions(
     canSplit: Boolean = false,
     onSplit: () -> Unit = {},
 ) {
-    Row(
+    BoxWithConstraints(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).prismBlock(Prism.Paper, 30).padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        ActionButton(Icons.Outlined.Share, "Share", enabled, onShare)
-        ActionButton(Icons.Outlined.Download, "Save copy", enabled, onExport)
-        ActionButton(Icons.Outlined.CreateNewFolder, "Album", enabled, onAlbum)
-        ActionButton(if (allFavourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (allFavourite) "Unfavourite" else "Favourite", enabled, onFavourite)
-        ActionButton(Icons.Outlined.GridView, "Split", enabled && canSplit, onSplit)
-        ActionButton(Icons.Outlined.DeleteForever, "Shred", enabled, onShred, tint = Prism.Orange)
+        val favourite = if (allFavourite) "Unfavourite" else "Favourite"
+        // Icons alone where the words don't all fit, or the last buttons would be off the screen.
+        val measurer = rememberTextMeasurer()
+        val style = actionLabelStyle()
+        val needed = with(LocalDensity.current) {
+            listOf("Share", "Save copy", "Album", favourite, "Split", "Shred")
+                .sumOf { maxOf(measurer.measure(it, style, maxLines = 1).size.width, 22.dp.roundToPx()) + 16.dp.roundToPx() }
+        }
+        val words = needed <= constraints.maxWidth
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            val space = if (words) Modifier else Modifier.weight(1f)
+            ActionButton(Icons.Outlined.Share, "Share", enabled, onShare, space, words)
+            ActionButton(Icons.Outlined.Download, "Save copy", enabled, onExport, space, words)
+            ActionButton(Icons.Outlined.CreateNewFolder, "Album", enabled, onAlbum, space, words)
+            ActionButton(if (allFavourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, favourite, enabled, onFavourite, space, words)
+            ActionButton(Icons.Outlined.GridView, "Split", enabled && canSplit, onSplit, space, words)
+            ActionButton(Icons.Outlined.DeleteForever, "Shred", enabled, onShred, space, words, tint = Prism.Orange)
+        }
     }
 }
 
 @Composable
-private fun ActionButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit, tint: Color = Prism.Ink) {
+private fun ActionButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, words: Boolean, tint: Color = Prism.Ink) {
     Column(
-        Modifier.clip(RoundedCornerShape(18.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier.clip(RoundedCornerShape(18.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = if (words) 8.dp else 0.dp, vertical = if (words) 6.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val color = if (enabled) (if (tint == Prism.Orange) Color(0xFFD9541A) else tint) else Prism.Muted
-        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(2.dp))
-        Text(label, style = PrismType.label.copy(fontSize = PrismType.label.fontSize * 0.9f, letterSpacing = PrismType.body.letterSpacing), color = color)
+        Icon(icon, contentDescription = if (words) null else label, tint = color, modifier = Modifier.size(if (words) 22.dp else 24.dp))
+        if (words) {
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = actionLabelStyle(), color = color, maxLines = 1)
+        }
     }
 }
+
+@Composable
+private fun actionLabelStyle() = PrismType.label.copy(fontSize = PrismType.label.fontSize * 0.9f, letterSpacing = PrismType.body.letterSpacing)
 
 @Composable
 internal fun BulkConfirm(action: BulkAction, count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {

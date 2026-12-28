@@ -1,19 +1,5 @@
 package com.shahaabapps.obscura.ui.organize
 
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.add
-import androidx.compose.foundation.layout.WindowInsets
-import com.shahaabapps.obscura.ui.gallery.selectFile
-import com.shahaabapps.obscura.ui.gallery.SelectionHeader
-import com.shahaabapps.obscura.ui.gallery.FileSelectionViewModel
-import com.shahaabapps.obscura.ui.gallery.FileSelectionBar
-import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.selected
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -29,20 +15,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
@@ -53,24 +46,32 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shahaabapps.obscura.similar.PhotoMatches
 import com.shahaabapps.obscura.similar.PhotoSearchViewModel
 import com.shahaabapps.obscura.similar.SimilarIndexer
 import com.shahaabapps.obscura.ui.components.EmptyState
 import com.shahaabapps.obscura.ui.components.SecretField
+import com.shahaabapps.obscura.ui.gallery.FileSelectionBar
+import com.shahaabapps.obscura.ui.gallery.FileSelectionViewModel
 import com.shahaabapps.obscura.ui.gallery.MediaTile
+import com.shahaabapps.obscura.ui.gallery.SelectionHeader
+import com.shahaabapps.obscura.ui.gallery.selectFile
 import com.shahaabapps.obscura.ui.screens.formatBytes
 import com.shahaabapps.obscura.ui.theme.Prism
 import com.shahaabapps.obscura.ui.theme.PrismType
@@ -164,7 +165,7 @@ fun SearchScreen(
         when {
             query.isBlank() -> Hint("Search runs inside the encrypted index on this phone. Type a name, or describe what's in a photo or video. Nothing is sent anywhere.")
             results.searched && results.files.isEmpty() && shownLooks.isEmpty() && !(pictures && typing && (scan.running || looks.query != query)) ->
-                EmptyState("No matches.", Modifier.padding(top = 12.dp), text = "Nothing sealed matches \"${query.trim()}\".")
+                EmptyState("No matches.", Modifier.verticalScroll(rememberScrollState()).padding(top = if (short) 0.dp else 12.dp, bottom = 100.dp), text = "Nothing sealed matches \"${query.trim()}\".", picture = !short)
             else -> LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 200.dp else 120.dp)) {
                 if (pictures && typing) {
                     if (!onlyFiles) {

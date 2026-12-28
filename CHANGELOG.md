@@ -16,6 +16,10 @@ section as the GitHub release notes.
 ### Fixed
 - The PIN screen didn't fit with the phone held sideways: most of the keys were off the screen. The pad now sits beside the rest, and on short screens the lock screen scrolls.
 - The gallery couldn't be used on a narrow screen with very large text: its title broke letter by letter and pushed every photo off the screen.
+- With larger text or a narrow screen, Shred and other buttons were missing from the bar shown while selecting. The bar now shows icons alone when the words don't fit, and the line above the photos stays short.
+- With large text, "Use passphrase" on the PIN screen broke into a narrow column.
+- Choosing a PIN in Settings didn't fit with the phone held sideways.
+- "No matches." in Search was hidden behind the tab bar with the phone held sideways.
 - Duplicates could say "0 copies shredded" when the copies had already been shredded somewhere else. It now looks again.
 - If destroying shredded files failed (a full disk, say), shredding them again now tries the clean-up again too.
 

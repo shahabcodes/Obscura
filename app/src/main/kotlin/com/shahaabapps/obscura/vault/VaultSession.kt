@@ -468,9 +468,10 @@ class VaultSession @Inject constructor(
     private fun lockIf(test: (OpenVault) -> Boolean) {
         // Checked and changed as one step, so a vault opened meanwhile is never marked locked
         // with its keys still in memory.
+        val closed = CountDownLatch(1)
         val vault = synchronized(changing) {
             openVault?.takeIf(test)?.also {
-                closing = CountDownLatch(1)
+                closing = closed
                 _state.value = VaultState.Locked
                 _covered.value = false
             }
@@ -479,7 +480,7 @@ class VaultSession @Inject constructor(
             try {
                 vault.close()
             } finally {
-                closing.countDown()
+                closed.countDown()
             }
         }
     }
@@ -593,10 +594,10 @@ class VaultSession @Inject constructor(
     }
 
     private fun open(keys: VaultKeys, target: VaultStore, isDecoy: Boolean) {
-        // Never two connections writing one index: a quick unlock waits for the lock to finish.
-        closing.await(5, TimeUnit.SECONDS)
         val dbKey = keys.deriveKey("index-db")
         val database = try {
+            // Never two connections writing one index: a quick unlock waits for the lock to finish.
+            closing.await(5, TimeUnit.SECONDS)
             IndexDatabase.open(context, target.databaseFile, dbKey).also {
                 // Open now so a bad key or corrupt file fails here, not on first query.
                 it.openHelper.writableDatabase
