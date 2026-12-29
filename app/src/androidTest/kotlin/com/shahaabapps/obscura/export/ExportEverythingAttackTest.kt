@@ -534,4 +534,177 @@ class ExportEverythingAttackTest {
         )
         indexAgreesWithTheFolder()
     }
+
+    // ---------------------------------------------------------------- one run after another
+
+    /**
+     * An export stuck on a slow drive when the vault locked still has a half-written copy to take
+     * away. A new run of the same vault must not have written its own in that place by then.
+     */
+    @Test
+    fun aRunCutOffByTheLockTakesNothingFromTheNextOne() {
+        val made = (0 until 4).map { seal("file $it.bin", Random(700 + it).nextBytes(40_000)) }
+        val stuck = java.util.concurrent.CountDownLatch(1)
+        val letGo = java.util.concurrent.CountDownLatch(1)
+        val slow = object : BackupDir by FileBackupDir(drive) {
+            override fun directory(name: String): BackupDir {
+                val inner = FileBackupDir(File(drive, name))
+                return object : BackupDir by inner {
+                    override fun writeNew(name: String, mimeType: String): java.io.OutputStream {
+                        val out = inner.writeNew(name, mimeType)
+                        if (name != ExportManager.INDEX) {
+                            stuck.countDown()
+                            letGo.await()
+                        }
+                        return out
+                    }
+                }
+            }
+        }
+        entry.exportManager().reset()
+        assertTrue(entry.exportManager().exportEverything(slow, startService = false))
+        assertTrue(stuck.await(30, java.util.concurrent.TimeUnit.SECONDS))
+        instrumentation.runOnMainSync { entry.session().lock() }
+        val told = System.currentTimeMillis() + 5_000
+        while (entry.exportManager().progress.value.running && System.currentTimeMillis() < told) Thread.sleep(10)
+        assertTrue("still going after the lock", entry.exportManager().progress.value.let { !it.running && it.cancelled })
+        runBlocking { entry.session().unlockWithPassphrase(passphrase.toCharArray()) }
+
+        assertTrue(entry.exportManager().exportEverything(FileBackupDir(drive), startService = false))
+        Thread.sleep(1_000)
+        assertEquals("it didn't wait for the old one", 0, entry.exportManager().progress.value.exported)
+        letGo.countDown()
+        val result = awaitExport()
+        assertEquals("$result", made.size, result.exported)
+        Thread.sleep(500)
+        assertEquals(made.map { it.name }.toSet(), copies().map { it.name }.toSet())
+        assertEquals(vaultHashes().values.sorted(), copies().map { shaOf(it) }.sorted())
+        indexAgreesWithTheFolder()
+    }
+
+    /** A new vault exported to a drive that holds an older one's copies leaves every one of them be. */
+    @Test
+    fun anotherVaultsCopiesAreNeitherTakenAwayNorWrittenOver() {
+        seal("only here.bin", Random(1).nextBytes(5_000))
+        seal("same name.bin", Random(2).nextBytes(5_000))
+        exportAndWait()
+        val before = exported.listFiles()!!.associate { it.name to shaOf(it) }
+
+        wipe()
+        runBlocking { entry.session().create(passphrase.toCharArray()) }
+        seal("same name.bin", Random(3).nextBytes(5_000))
+        val result = exportAndWait()
+        assertEquals("$result", 0, result.removed)
+        assertEquals("Obscura export 2", result.folder)
+        assertEquals("the other vault's folder was touched", before, exported.listFiles()!!.associate { it.name to shaOf(it) })
+        assertEquals(vaultHashes().values.toList(), File(drive, "Obscura export 2").listFiles()!!.filter { it.name != ExportManager.INDEX }.map { shaOf(it) })
+
+        // Run again, it finds its own folder and has nothing to do.
+        val again = exportAndWait()
+        assertEquals("$again", 1, again.skipped)
+        assertEquals(2, drive.listFiles()!!.size)
+    }
+
+    /** With no list to say whose they are, copies already there are nobody's to write over. */
+    @Test
+    fun copiesWithNoListBesideThemAreLeftAlone() {
+        seal("same name.bin", Random(2).nextBytes(5_000))
+        exportAndWait()
+        File(exported, ExportManager.INDEX).delete()
+        val before = exported.listFiles()!!.associate { it.name to shaOf(it) }
+
+        wipe()
+        runBlocking { entry.session().create(passphrase.toCharArray()) }
+        seal("same name.bin", Random(3).nextBytes(5_000))
+        val result = exportAndWait()
+        assertEquals("$result", "Obscura export 2", result.folder)
+        assertEquals(before, exported.listFiles()!!.associate { it.name to shaOf(it) })
+    }
+
+    /** A list that is there but can't be read stops the export, with everything as it was. */
+    @Test
+    fun aListThatCannotBeReadStopsTheExport() {
+        seal("a.bin", Random(1).nextBytes(5_000))
+        exportAndWait()
+        val before = exported.listFiles()!!.associate { it.name to shaOf(it) }
+        seal("b.bin", Random(2).nextBytes(5_000))
+        val unreadable = object : BackupDir by FileBackupDir(drive) {
+            override fun directory(name: String): BackupDir {
+                val inner = FileBackupDir(File(drive, name))
+                return object : BackupDir by inner {
+                    override fun list(): List<BackupNode> = inner.list().map { node ->
+                        object : BackupNode by node {
+                            override fun read(): java.io.InputStream = throw java.io.IOException("bad sector")
+                        }
+                    }
+                }
+            }
+        }
+        val result = exportAndWait(unreadable)
+        assertNotNull("$result", result.error)
+        assertEquals(0, result.exported)
+        assertEquals(before, exported.listFiles()!!.associate { it.name to shaOf(it) })
+    }
+
+    /** A copy that can't be taken away is said to be there, and is tried again next time. */
+    @Test
+    fun aCopyThatCannotBeTakenAwayIsNotForgotten() {
+        val gone = seal("gone.bin", Random(1).nextBytes(5_000))
+        seal("stays.bin", Random(2).nextBytes(5_000))
+        exportAndWait()
+        runBlocking { entry.session().openVault!!.files.delete(gone) }
+        val stubborn = object : BackupDir by FileBackupDir(drive) {
+            override fun directory(name: String): BackupDir {
+                val inner = FileBackupDir(File(drive, name))
+                return object : BackupDir by inner {
+                    override fun delete(name: String) = throw java.io.IOException("read only")
+                }
+            }
+        }
+        val first = exportAndWait(stubborn)
+        assertEquals("$first", 0, first.removed)
+        assertTrue("$first", first.error!!.contains("could not be taken away"))
+        assertEquals(1, exportAndWait().removed)
+        assertTrue(!File(exported, "gone.bin").exists())
+        indexAgreesWithTheFolder()
+    }
+
+    /** A list from before vaults were marked is still taken up, by the vault it is of. */
+    @Test
+    fun aListFromAnEarlierVersionIsStillThisVaults() {
+        seal("a.bin", Random(1).nextBytes(5_000))
+        exportAndWait()
+        val index = File(exported, ExportManager.INDEX)
+        index.writeText(index.readText().replaceFirst(Regex(",vault [0-9a-f]+"), ""))
+        assertTrue(index.readText().lineSequence().first().endsWith(",id"))
+        val again = exportAndWait()
+        assertEquals("$again", 1, again.skipped)
+        assertEquals(null, again.folder)
+    }
+
+    /** A copy of a shredded file is still known, and taken away, after a run that was cut short. */
+    @Test
+    fun aRunCutShortDoesNotForgetTheCopiesOfShreddedFiles() {
+        val made = (0 until 12).map { seal("file $it.bin", Random(800 + it).nextBytes(20_000)) }
+        exportAndWait()
+        val gone = made.maxBy { it.id }
+        runBlocking { entry.session().openVault!!.files.delete(gone) }
+
+        // Cancelled as the list is opened, before any file is come to.
+        val cancelling = object : BackupDir by FileBackupDir(drive) {
+            override fun directory(name: String): BackupDir {
+                val inner = FileBackupDir(File(drive, name))
+                return object : BackupDir by inner {
+                    override fun write(name: String, mimeType: String): java.io.OutputStream =
+                        inner.write(name, mimeType).also { entry.exportManager().cancel() }
+                }
+            }
+        }
+        assertTrue(exportAndWait(cancelling).cancelled)
+        val result = exportAndWait()
+        assertEquals("$result", 1, result.removed)
+        assertEquals("$result", 11, result.skipped)
+        assertTrue(!File(exported, gone.name).exists())
+        indexAgreesWithTheFolder()
+    }
 }

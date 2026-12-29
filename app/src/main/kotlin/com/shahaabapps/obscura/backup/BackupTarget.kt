@@ -28,6 +28,9 @@ interface BackupNode {
  */
 interface BackupDir {
     val name: String
+
+    /** Where this is, alike for one folder reached twice and beginning alike for a folder within it. */
+    val place: String get() = name
     fun list(): List<BackupNode>
     fun child(name: String): BackupNode? = list().firstOrNull { it.name == name }
     /** Returns the sub-folder, creating it if needed. */
@@ -61,6 +64,7 @@ class FileBackupDir(private val dir: File) : BackupDir {
     }
 
     override val name: String get() = dir.name
+    override val place: String get() = dir.absolutePath
 
     override fun list(): List<BackupNode> = dir.listFiles().orEmpty().map { f ->
         object : BackupNode {
@@ -96,6 +100,8 @@ class SafBackupDir(
     private val documentId: String = DocumentsContract.getTreeDocumentId(treeUri),
     override val name: String = "",
 ) : BackupDir {
+
+    override val place: String get() = documentId
 
     private val resolver: ContentResolver get() = context.contentResolver
 
@@ -185,7 +191,7 @@ class SafBackupDir(
 
     override fun delete(name: String) {
         val uri = known[name] ?: (child(name) as? Node)?.uri ?: return
-        DocumentsContract.deleteDocument(resolver, uri)
+        if (!DocumentsContract.deleteDocument(resolver, uri)) throw java.io.IOException("Could not delete $name")
         known -= name
     }
 

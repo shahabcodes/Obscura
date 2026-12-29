@@ -309,6 +309,102 @@ class DecoySeesNothingOfTheRealVaultTest {
         assertEquals(1, runBlocking { session.openVault!!.database.files().count() })
     }
 
+    /** The same for an export stuck on a slow drive, which also leaves no file's name behind. */
+    @Test
+    fun theDecoyCanExportWhileTheRealVaultsIsStillLettingGo() {
+        // On screen, or the delay an earlier test left running would lock the decoy under this one.
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        val exports = fixture.entry.exportManager()
+        fun file(name: String) = com.shahaabapps.obscura.vault.IncomingFile(name, "image/jpeg", 1_700_000_000_000)
+        val mine = runBlocking {
+            assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null))
+            listOf("one.jpg", "two.jpg").mapIndexed { i, n -> session.openVault!!.files.put((fixture.jpeg() + byteArrayOf(i.toByte())).inputStream(), file(n))!! }
+        }
+        val folder = java.io.File(instrumentation.targetContext.cacheDir, "stuck-export").apply { deleteRecursively(); mkdirs() }
+        val letGo = java.util.concurrent.CountDownLatch(1)
+        val drive = com.shahaabapps.obscura.backup.FileBackupDir(folder)
+        val elsewhere = com.shahaabapps.obscura.backup.FileBackupDir(java.io.File(instrumentation.targetContext.cacheDir, "decoy-export-elsewhere"))
+        val stuck = object : com.shahaabapps.obscura.backup.BackupDir by drive {
+            override fun write(name: String, mimeType: String): java.io.OutputStream {
+                if (name == "one.jpg") throw java.io.IOException("bad sector")
+                letGo.await()
+                return drive.write(name, mimeType)
+            }
+        }
+        try {
+            assertTrue(exports.exportToFolder(stuck, mine, startService = false))
+            val end = System.currentTimeMillis() + 10_000
+            while (exports.progress.value.failed < 1 && System.currentTimeMillis() < end) Thread.sleep(10)
+            assertTrue("no failure to forget", exports.progress.value.error!!.contains("one.jpg"))
+            instrumentation.runOnMainSync { session.lock() }
+            runBlocking { session.unlockWithPassphrase(decoy.toCharArray()) }
+            assertTrue(session.openVault!!.isDecoy)
+            assertEquals("a file's name outlived the lock", null, exports.progress.value.error)
+            val theirs = runBlocking { session.openVault!!.files.put(fixture.jpeg().inputStream(), file("d.jpg"))!! }
+            assertTrue("refused because of the real vault's export", exports.exportToFolder(elsewhere, listOf(theirs), startService = false))
+            while (exports.progress.value.running && System.currentTimeMillis() < end) Thread.sleep(20)
+            assertEquals(1, exports.progress.value.exported)
+        } finally {
+            letGo.countDown()
+        }
+        Thread.sleep(500)
+        exports.progress.value.let { assertEquals("the old export reported over the new one", listOf(1, 1, 0), listOf(it.total, it.exported, it.failed)) }
+        assertTrue(!java.io.File(folder, "two.jpg").exists() || java.io.File(folder, "two.jpg").length() == 0L)
+        exports.reset()
+        java.io.File(elsewhere.place).deleteRecursively()
+        folder.deleteRecursively()
+    }
+
+    /** How far the reading of the real vault's photos had got is gone by the time the decoy opens. */
+    @Test
+    fun noCountOfTheRealVaultsPhotosReachesTheDecoy() {
+        // On screen, or the delay an earlier test left running would lock the decoy under this one.
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        val indexer = fixture.entry.similarIndexer()
+        runBlocking {
+            assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null))
+            repeat(30) {
+                session.openVault!!.files.put((fixture.jpeg() + byteArrayOf(it.toByte())).inputStream(), com.shahaabapps.obscura.vault.IncomingFile("r$it.jpg", "image/jpeg", 1_700_000_000_000 + it))
+            }
+        }
+        indexer.start(session.openVault!!, startService = false)
+        val end = System.currentTimeMillis() + 30_000
+        while (indexer.progress.value.total == 0 && System.currentTimeMillis() < end) Thread.sleep(5)
+        assertTrue("never caught it running", indexer.progress.value.running)
+        instrumentation.runOnMainSync { session.lock() }
+        val seen = mutableListOf<com.shahaabapps.obscura.similar.SimilarIndexer.Progress>()
+        runBlocking { session.unlockWithPassphrase(decoy.toCharArray()) }
+        repeat(100) { seen += indexer.progress.value; Thread.sleep(20) }
+        assertTrue(session.openVault!!.isDecoy)
+        assertTrue("${seen.toSet()}", seen.all { !it.running && it.total == 0 && it.done == 0 })
+    }
+
+    /** A lock asked for with nothing open, over a closed vault's work, doesn't close the next one. */
+    @Test
+    fun workLeftFromAClosedVaultCannotLockTheNextOne() {
+        val autoLock = fixture.entry.autoLock()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 20_000)
+        autoLock.hold()
+        try {
+            instrumentation.runOnMainSync { session.lock() }
+            TestScreen.sleep()
+            Thread.sleep(1_000)
+            TestScreen.wake()
+            Thread.sleep(1_500)
+            runBlocking { session.unlockWithPassphrase(fixture.PASSPHRASE.toCharArray()) }
+            val vault = session.openVault
+            assertTrue("didn't open", vault != null)
+            assertTrue("still owes a lock", !autoLock.isLockDeferred)
+            autoLock.release()
+            Thread.sleep(500)
+            assertTrue("locked by the old work", session.openVault === vault)
+        } catch (e: Throwable) {
+            autoLock.release()
+            throw e
+        }
+    }
+
     @Test
     fun aBackupIsOnlySeenFromItsOwnVault() {
         runBlocking { assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null)) }

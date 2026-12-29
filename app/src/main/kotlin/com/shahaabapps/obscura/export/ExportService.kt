@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -30,6 +31,9 @@ class ExportService : Service() {
     lateinit var exportManager: ExportManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private var following = false
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -44,8 +48,11 @@ class ExportService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         if (intent?.action == ACTION_CANCEL) {
             exportManager.cancel()
+            // Nothing running (the app was restarted under the notification, say): go now.
+            if (!exportManager.progress.value.running && !exportManager.windingDown.value) stopSelf(startId)
             return START_NOT_STICKY
         }
         ServiceCompat.startForeground(
@@ -54,13 +61,23 @@ class ExportService : Service() {
             notification(exportManager.progress.value),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
         )
+        if (following) {
+            // Over before this start arrived, so the follower below has nothing more to hear.
+            if (!exportManager.progress.value.running && !exportManager.windingDown.value) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
+        following = true
         scope.launch {
-            exportManager.progress
-                .distinctUntilChangedBy { Triple(it.done, (it.fraction * 100).toInt(), it.running) }
-                .collect { progress ->
-                    if (!progress.running) {
+            combine(exportManager.progress, exportManager.windingDown, ::Pair)
+                .distinctUntilChangedBy { (it, winding) -> listOf(it.done, (it.fraction * 100).toInt(), it.running, winding) }
+                .collect { (progress, winding) ->
+                    if (!progress.running && !winding) {
                         ServiceCompat.stopForeground(this@ExportService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        // Only if no newer start arrived: a new run keeps its notification.
+                        stopSelf(lastStartId)
                     } else {
                         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(progress))
                     }
@@ -94,6 +111,19 @@ class ExportService : Service() {
             this, 1, Intent(this, ExportService::class.java).setAction(ACTION_CANCEL),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        // Cut off by the lock, and only taking its half-written copy away. Another vault may be open
+        // by now, so nothing is said of what it was.
+        if (!progress.running) {
+            return NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_seal)
+                .setContentTitle("Finishing up")
+                .setProgress(0, 0, true)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setContentIntent(open)
+                .build()
+        }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_seal)
             .setContentTitle("Exporting files")

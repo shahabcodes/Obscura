@@ -79,6 +79,8 @@ class AutoLock @Inject constructor(
         // Unlocked again over work still holding the vault: the user is back, the lock is settled.
         session.onUncovered = {
             onMain {
+                // Covered again before this ran: that lock is owed, not settled.
+                if (session.covered.value) return@onMain
                 forgetPending()
                 screenWentOff = false
                 awaySince = 0L
@@ -182,6 +184,12 @@ class AutoLock @Inject constructor(
     }
 
     private fun requestLock(screen: Boolean = false) {
+        // Nothing open to owe a lock for, whatever a closed vault's work still holds. One being
+        // opened this moment is refused; one opened later is not to be closed by this.
+        if (session.openVault == null) {
+            lockAndClear()
+            return
+        }
         // Only a picker is holding the vault: nothing is running that a lock would cut short,
         // so lock fully (keys gone) rather than only cover. Whatever is picked afterwards finds
         // the vault locked and is dropped, which is right: the user went away.

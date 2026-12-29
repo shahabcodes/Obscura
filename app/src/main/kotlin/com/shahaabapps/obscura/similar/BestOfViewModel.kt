@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
 
 /** Which kinds of file to pick from. */
 enum class BestKind(val label: String, val kinds: Set<FileKind>) {
@@ -104,21 +105,36 @@ class BestOfViewModel @Inject constructor(
     // Better picks may turn up as the background scan reads more files, and once it ends.
     private val scanStep = indexer.progress.map { it.running to it.done / REFRESH_EVERY }.distinctUntilChanged()
 
-    private var last = BestUi()
+    /** The last answer, and the vault it is about. */
+    @Volatile private var last: Pair<OpenVault?, BestUi>? = null
+
+    private val gone = session.gone()
+
+    init {
+        // Names and picks go with the lock, not only when this screen does.
+        viewModelScope.launch {
+            gone.collect {
+                if (it) {
+                    last = null
+                    measured.clear()
+                }
+            }
+        }
+    }
 
     val ui: StateFlow<BestUi> = combine(held, combine(chosen, kind, top, ::Asked), scanStep, again) { h, asked, _, _ -> h to asked }
         .transformLatest { (h, asked) ->
             val period = asked.period ?: h.months.firstOrNull()?.first?.let { BestPeriod(it.year, it.monthValue) }
-            val same = last.period == period && last.kind == asked.kind
+            val before = last?.takeIf { it.first === h.vault }?.second?.takeIf { it.period == period && it.kind == asked.kind }
             val waiting = BestUi(
                 period, h.months, asked.kind, asked.top,
-                files = if (same) last.files else emptyList(),
-                total = if (same) last.total else 0,
-                read = if (same) last.read else 0,
+                files = before?.files ?: emptyList(),
+                total = before?.total ?: 0,
+                read = before?.read ?: 0,
             )
-            last = waiting
+            last = h.vault to waiting
             emit(waiting)
-            last = try {
+            val answer = try {
                 if (h.vault == null || period == null) waiting.copy(working = false) else choose(h.vault, waiting, period)
             } catch (e: CancellationException) {
                 throw e
@@ -126,10 +142,12 @@ class BestOfViewModel @Inject constructor(
                 // The vault locked part way, or the model couldn't load.
                 waiting.copy(files = emptyList(), working = false, failed = true)
             }
-            emit(last)
+            coroutineContext.ensureActive() // not after a lock has cleared it
+            last = h.vault to answer
+            emit(answer)
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, forgottenOn(session.gone()), BestUi())
+        .stateIn(viewModelScope, forgottenOn(gone), BestUi())
 
     fun choose(period: BestPeriod) { chosen.value = period }
     fun choose(kind: BestKind) { this.kind.value = kind }

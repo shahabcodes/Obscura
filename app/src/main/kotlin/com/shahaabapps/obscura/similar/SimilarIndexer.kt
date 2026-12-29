@@ -85,8 +85,18 @@ class SimilarIndexer @Inject constructor(
             session.state.collect { state ->
                 if (state !is com.shahaabapps.obscura.vault.VaultState.Unlocked || state.vault !== jobVault) {
                     synchronized(this@SimilarIndexer) {
-                        job?.cancel()
-                        releaseHold?.invoke()
+                        val vault = jobVault
+                        if (vault != null && session.openVault !== vault) {
+                            job?.cancel()
+                            releaseHold?.invoke()
+                            releaseHold = null
+                            jobVault = null
+                            // Over as far as anyone is told. The file it was on may take a while to
+                            // give up, and the next vault opened may be the other one: no counts
+                            // of this one are left for it, and nothing it reports is listened to.
+                            run++
+                            _progress.value = Progress(stopped = Stop.LOCKED)
+                        }
                     }
                 }
             }
@@ -147,14 +157,17 @@ class SimilarIndexer @Inject constructor(
                 // Out of memory loading the model, say: the scan ends, the app carries on.
                 stopped = if (session.openVault === vault) Stop.FAILED else Stop.LOCKED
             } finally {
-                release()
+                // Said before letting go: letting go may be what a waiting lock is for, and that must
+                // not find a finished scan still going and call it stopped.
                 // A newer run may already have taken over; only the current one reports.
                 synchronized(this@SimilarIndexer) {
                     if (run == thisRun) {
                         _progress.update { it.copy(running = false, stopped = stopped) }
                         releaseHold = null
+                        jobVault = null
                     }
                 }
+                release()
             }
         }
     }

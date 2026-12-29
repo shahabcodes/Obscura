@@ -14,10 +14,13 @@ import com.shahaabapps.obscura.vault.VaultState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +49,8 @@ data class ExportProgress(
     val shortBy: Long = 0,
     /** Copies taken away because the files they were made from are no longer in the vault. */
     val removed: Int = 0,
+    /** The folder the copies went into, when it is not the usual [ExportManager.FOLDER]. */
+    val folder: String? = null,
     val error: String? = null,
     /** Which vault the copies come from. The other one never sees it. */
     val inDecoy: Boolean = false,
@@ -74,33 +79,127 @@ class ExportManager @Inject constructor(
     private val autoLock: AutoLock,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var job: Job? = null
     private val prefs = context.getSharedPreferences("obscura.export", Context.MODE_PRIVATE)
 
     private val _progress = MutableStateFlow(ExportProgress())
     val progress: StateFlow<ExportProgress> = _progress.asStateFlow()
 
+    /** One export: the vault it copies from, where to, and the one hold it has on the vault. */
+    private inner class Run(val vault: OpenVault, val place: String) {
+        lateinit var job: Job
+        private val released = AtomicBoolean(false)
+
+        fun release() {
+            if (released.compareAndSet(false, true)) autoLock.release()
+        }
+
+        /** Whether the two could be writing to the same place, or are of the same vault. */
+        fun meets(other: Run): Boolean = vault.isDecoy == other.vault.isDecoy ||
+            place.startsWith(other.place) || other.place.startsWith(place)
+
+        suspend fun stillGoing() {
+            coroutineContext.ensureActive()
+            if (session.openVault !== vault) throw CancellationException("The vault locked")
+        }
+    }
+
+    /** The export being shown. One the lock cut off isn't, even while it lets go of a slow drive. */
+    @Volatile private var current: Run? = null
+
+    /** Every export whose work has not wound down yet, the cut-off ones among them. */
+    private val unfinished = mutableListOf<Run>()
+
+    /** True while any export, cut off or not, may still have a half-written copy to take away. */
+    private val _windingDown = MutableStateFlow(false)
+    val windingDown: StateFlow<Boolean> = _windingDown.asStateFlow()
+
+    private fun report(of: Run, change: (ExportProgress) -> ExportProgress) = _progress.update { if (current === of) change(it) else it }
+
     init {
         // A lock of any kind stops an export at once, even mid-file.
         scope.launch {
-            session.state.collect { state ->
-                val last = _progress.value
-                if (state is VaultState.NoVault) {
-                    // Deleted or wiped: what it was exporting is nothing to do with the next one.
-                    val ending = job
-                    cancel()
-                    ending?.join()
-                    _progress.value = ExportProgress()
-                } else if (state !is VaultState.Unlocked) {
-                    cancel()
-                } else if (!last.running && !last.cutShort) {
-                    // A run that finished has had its say by the next unlock. One that was cut
-                    // short is kept until its own vault is open again, so that vault can say so;
-                    // the other vault never sees it (see [onlyOwn]).
-                    _progress.value = ExportProgress()
+            session.state.collect { state -> synchronized(this@ExportManager) { onVault(state) } }
+        }
+    }
+
+    private fun onVault(state: VaultState) {
+        val ended = current?.takeIf { session.openVault !== it.vault }
+        if (ended != null) {
+            // Over as far as anyone is told, though the file it was on may take a while to give
+            // up: the next vault opened may be the other one, and must not find it still going.
+            letGo(ended)
+            _progress.update { if (it.running) it.copy(running = false, finished = true, cancelled = true) else it }
+        }
+        // Already exporting from the vault open now: what is shown is about that.
+        if (current != null) return
+        val last = _progress.value
+        when {
+            // Deleted or wiped: what it was exporting is nothing to do with the next one.
+            state is VaultState.NoVault -> _progress.value = ExportProgress()
+            // What is kept for its own vault is counts, never the name of a file.
+            state !is VaultState.Unlocked -> _progress.update { it.copy(error = null) }
+            // A run that finished has had its say by the next unlock. One that was cut short is
+            // kept until its own vault is open again, so that vault can say so; the other vault
+            // never sees it (see [onlyOwn]).
+            !last.running && !last.cutShort -> _progress.value = ExportProgress()
+            else -> _progress.update { it.copy(error = null) }
+        }
+    }
+
+    /** Stops [run], and stops listening to it. */
+    private fun letGo(run: Run) {
+        run.job.cancel()
+        run.release()
+        if (current === run) current = null
+    }
+
+    /**
+     * Starts [work] copying from the open vault to [place]; false when that vault is already
+     * being exported.
+     *
+     * An export the lock cut off may still be stuck on a slow drive, with a half-written copy to
+     * take away once it comes unstuck. A new one from the same vault, or into the same folder,
+     * waits for that before touching anything: the copy taken away could otherwise be its own.
+     */
+    @Synchronized
+    private fun begin(vault: OpenVault, place: String, startService: Boolean, progress: ExportProgress, work: suspend (Run) -> Unit): Boolean {
+        current?.let {
+            if (it.vault === vault && _progress.value.running) return false
+            letGo(it)
+        }
+        if (startService && !startService()) return false
+        val run = Run(vault, place)
+        val before = unfinished.filter { it.meets(run) }.map { it.job }
+        _progress.value = progress.copy(running = true, inDecoy = vault.isDecoy)
+        current = run
+        unfinished += run
+        _windingDown.value = true
+        autoLock.hold()
+        // ATOMIC: a run stopped before its first step still gets to the finally below, which is
+        // what lets go of the vault.
+        run.job = scope.launch(start = CoroutineStart.ATOMIC) {
+            try {
+                before.forEach { it.join() }
+                run.stillGoing()
+                work(run)
+            } catch (e: CancellationException) {
+                report(run) { it.copy(running = false, finished = true, cancelled = true, error = it.error.takeIf { session.openVault === vault }) }
+            } catch (e: Exception) {
+                // Failing because the vault closed is being stopped, and the reason can name a file.
+                val open = session.openVault === vault
+                report(run) {
+                    it.copy(running = false, finished = true, cancelled = !open, error = if (open) "The export stopped: ${e.message}" else null)
                 }
+            } finally {
+                synchronized(this@ExportManager) {
+                    unfinished -= run
+                    _windingDown.value = unfinished.isNotEmpty()
+                    if (current === run) current = null
+                }
+                run.release()
             }
         }
+        return true
     }
 
     /** Saves [files] into a folder picked with OpenDocumentTree. */
@@ -109,7 +208,7 @@ class ExportManager @Inject constructor(
 
     fun exportToFolder(folder: BackupDir, files: List<VaultFile>, startService: Boolean = true): Boolean {
         val taken = runCatching { folder.list().map { it.name.lowercase() }.toMutableSet() }.getOrDefault(mutableSetOf())
-        return run(files, startService) { file ->
+        return run(files, folder.place, startService) { file ->
             val name = uniqueName(file.name, taken)
             taken += name.lowercase()
             Target(open = { folder.write(name, file.mimeType) }, discard = { runCatching { folder.delete(name) } })
@@ -135,25 +234,24 @@ class ExportManager @Inject constructor(
         exportEverything(SafBackupDir(context, tree), startService)
 
     fun exportEverything(destination: BackupDir, startService: Boolean = true): Boolean {
-        if (_progress.value.running) return false
         val vault = session.openVault ?: return false
-        if (startService && !startService()) return false
-
-        _progress.value = ExportProgress(running = true, inDecoy = vault.isDecoy)
-        autoLock.hold()
-        job = scope.launch {
+        return begin(vault, destination.place, startService, ExportProgress()) { thisRun ->
             var index: java.io.Writer? = null
-            var finishedCleanly = false
-            var root: BackupDir? = null
             try {
                 val files = vault.database.files()
-                _progress.update { it.copy(total = files.count(), bytesTotal = files.totalBytes()) }
+                val count = files.count()
+                val bytes = files.totalBytes()
+                report(thisRun) { it.copy(total = count, bytesTotal = bytes) }
 
                 // Everything goes inside a folder Obscura makes, so the folder the user picked
                 // is left as they had it and anything within this one can be taken as this
-                // export's own work when carrying on later.
-                val folder = destination.directory(FOLDER)
-                root = folder
+                // export's own work when carrying on later. With it comes what the last run into
+                // it recorded: which file each copy is. Without that a copy is only a name and a
+                // size, and a different file that happens to share both would be taken for
+                // finished work.
+                val mark = markOf(vault)
+                val (folder, recorded) = folderFor(destination, vault, mark)
+                if (folder.name.isNotEmpty() && folder.name != FOLDER) report(thisRun) { it.copy(folder = folder.name) }
 
                 // Whether there is room, before anything is copied. Only what is missing counts:
                 // a run being carried on may need far less than the whole vault.
@@ -161,7 +259,7 @@ class ExportManager @Inject constructor(
                 if (free != null) {
                     val needed = _progress.value.bytesTotal - alreadyThere(folder)
                     if (needed > free) {
-                        _progress.update {
+                        report(thisRun) {
                             it.copy(
                                 running = false,
                                 finished = true,
@@ -169,7 +267,7 @@ class ExportManager @Inject constructor(
                                 error = "There is not enough room in that folder.",
                             )
                         }
-                        return@launch
+                        return@begin
                     }
                 }
 
@@ -177,10 +275,6 @@ class ExportManager @Inject constructor(
                 // than passing for an empty folder, which would copy everything a second time.
                 val here = folder.list().associate { it.name.lowercase() to it.size }.toMutableMap()
 
-                // What the last run into this folder recorded: which file each copy is. Without
-                // it a copy is only a name and a size, and a different file that happens to
-                // share both would be taken for finished work.
-                val recorded = readIndex(folder)
                 // Every name this run is responsible for, whether it copied it or found it
                 // already there.
                 val mine = mutableSetOf<String>()
@@ -197,7 +291,9 @@ class ExportManager @Inject constructor(
                 // it cannot be written the files still go out, and that is said at the end
                 // rather than reported as the whole export having failed.
                 var indexFailed = false
+                val rows = mutableListOf<String>()
                 fun note(line: String) {
+                    if (recorded.isNotEmpty()) rows += line
                     val writer = index
                     if (writer == null || indexFailed) return
                     // Flushed as it goes: a run that is killed outright cannot tidy up after
@@ -210,19 +306,28 @@ class ExportManager @Inject constructor(
                 runCatching {
                     index = folder.write(INDEX, "text/csv").bufferedWriter()
                 }.onFailure { indexFailed = true }
-                note("exported name,original name,taken,kind,size in bytes,album,favourite,id\n")
+                val heading = "exported name,original name,taken,kind,size in bytes,album,favourite,id,$mark\n"
+                note(heading)
+                // What the last run knew goes back in at once, and this run's rows after it are
+                // the ones that count. If this one is killed while copying, or its drive pulled
+                // out, the next still knows every copy: which to skip, and which to take away
+                // because its file has since been shredded.
+                runCatching {
+                    index?.let { writer ->
+                        recorded.forEach { (name, copy) -> if (name in here) writer.write(copy.row + "\n") }
+                        writer.flush()
+                    }
+                }.onFailure { indexFailed = true }
 
                 var afterId = ""
                 while (true) {
-                    coroutineContext.ensureActive()
-                    if (session.openVault !== vault) throw kotlinx.coroutines.CancellationException("The vault locked")
+                    thisRun.stillGoing()
                     val page = files.pageAfter(afterId, PAGE)
                     if (page.isEmpty()) break
                     afterId = page.last().id
 
                     for (file in page) {
-                        coroutineContext.ensureActive()
-                        if (session.openVault !== vault) throw kotlinx.coroutines.CancellationException("The vault locked")
+                        thisRun.stillGoing()
 
                         val name = exportName(file, shared)
                         mine += name.lowercase()
@@ -232,10 +337,10 @@ class ExportManager @Inject constructor(
                         // wrong size is this export's own half-written file from a run that was
                         // killed outright, and is written over rather than left behind.
                         if (here[name.lowercase()] == file.sizeBytes &&
-                            recorded[name.lowercase()] == file.id
+                            recorded[name.lowercase()]?.id == file.id
                         ) {
                             note(indexRow(file, name, albums))
-                            _progress.update {
+                            report(thisRun) {
                                 it.copy(
                                     done = it.done + 1,
                                     skipped = it.skipped + 1,
@@ -254,19 +359,21 @@ class ExportManager @Inject constructor(
                                 val out = if (replacing) folder.write(name, file.mimeType) else folder.writeNew(name, file.mimeType)
                                 out.use {
                                     copy(input, it, stillOpen = { session.openVault === vault }) { n ->
-                                        _progress.update { it.copy(bytesDone = start + n) }
+                                        report(thisRun) { it.copy(bytesDone = start + n) }
                                     }
                                 }
                             }
+                            // Closing the copy can itself have waited on a slow drive.
+                            thisRun.stillGoing()
                             // Best effort: most folders picked through the system picker will not
                             // allow it. The date inside a photo or video is carried across either
                             // way, and the index has it for everything.
                             runCatching { folder.setModified(name, file.takenAt) }
                             note(indexRow(file, name, albums))
-                            _progress.update {
+                            report(thisRun) {
                                 it.copy(done = it.done + 1, exported = it.exported + 1, bytesDone = start + file.sizeBytes)
                             }
-                        } catch (e: kotlinx.coroutines.CancellationException) {
+                        } catch (e: CancellationException) {
                             runCatching { folder.delete(name) }
                             throw e
                         } catch (e: Exception) {
@@ -277,14 +384,14 @@ class ExportManager @Inject constructor(
                             // the cipher. It is not the file's fault and must not be counted
                             // against it: the run was stopped.
                             if (session.openVault !== vault) {
-                                throw kotlinx.coroutines.CancellationException("The vault locked")
+                                throw CancellationException("The vault locked")
                             }
                             here.remove(name.lowercase())
                             // A full drive will fail every remaining file in turn, which tells
                             // the user nothing useful. Say it once and stop.
                             val room = destination.availableBytes()
                             if (room != null && room < file.sizeBytes) {
-                                _progress.update {
+                                report(thisRun) {
                                     it.copy(
                                         running = false,
                                         finished = true,
@@ -294,9 +401,9 @@ class ExportManager @Inject constructor(
                                         error = "The folder ran out of room.",
                                     )
                                 }
-                                return@launch
+                                return@begin
                             }
-                            _progress.update {
+                            report(thisRun) {
                                 it.copy(
                                     done = it.done + 1,
                                     failed = it.failed + 1,
@@ -312,67 +419,123 @@ class ExportManager @Inject constructor(
                 // Only copies this export is known to have made are removed, so anything of the
                 // user's own that shares the folder is left alone.
                 var removed = 0
+                var kept = 0
                 recorded.keys.filterNot { it in mine }.forEach { gone ->
+                    thisRun.stillGoing()
                     val actual = folder.list().firstOrNull { it.name.equals(gone, ignoreCase = true) }
                     if (actual != null) {
-                        runCatching { folder.delete(actual.name) }.onSuccess { removed++ }
+                        runCatching { folder.delete(actual.name) }
+                            .onSuccess { removed++ }
+                            .onFailure {
+                                // Still known, so the next run tries again.
+                                kept++
+                                note(recorded.getValue(gone).row + "\n")
+                            }
                     }
                 }
-                if (removed > 0) _progress.update { it.copy(removed = removed) }
+                if (removed > 0) report(thisRun) { it.copy(removed = removed) }
 
-                finishedCleanly = true
                 runCatching { index?.close() }.onFailure { indexFailed = true }
                 index = null
-                _progress.update {
+                // Every copy is accounted for: the list again, without what the last run left in it.
+                if (recorded.isNotEmpty() && !indexFailed) {
+                    thisRun.stillGoing()
+                    runCatching {
+                        folder.write(INDEX, "text/csv").bufferedWriter().use { writer ->
+                            // The heading out first: it is what says whose the folder is.
+                            rows.forEachIndexed { i, row ->
+                                writer.write(row)
+                                if (i == 0) writer.flush()
+                            }
+                        }
+                    }.onFailure { indexFailed = true }
+                }
+                report(thisRun) {
                     it.copy(
                         running = false,
                         finished = true,
-                        error = if (indexFailed) {
-                            "Every file was copied, but the list beside them could not be written."
-                        } else {
-                            it.error
+                        error = when {
+                            kept > 0 -> "%,d copies of files no longer in your vault could not be taken away. Delete them yourself, or export again.".format(kept)
+                            indexFailed -> "Every file was copied, but the list beside them could not be written."
+                            else -> it.error
                         },
                     )
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                _progress.update { it.copy(running = false, finished = true, cancelled = true) }
-            } catch (e: Exception) {
-                _progress.update { it.copy(running = false, finished = true, error = "The export stopped: ${e.message}") }
             } finally {
-                runCatching { index?.close() }
                 // The list is kept even when the run breaks off. A row is only written once its
                 // file is actually there, and each one is flushed as it goes, so what survives
                 // is a true account of how far the run got -- and it is what lets the next run
                 // tell which copies are already its own work.
-                autoLock.release()
+                runCatching { index?.close() }
             }
         }
-        return true
+    }
+
+    /** What the last run wrote about one copy: the file it is of, and the whole row. */
+    private class Recorded(val id: String, val row: String)
+
+    /**
+     * The folder for [vault]'s copies, and what is recorded in it. A folder holding another vault's
+     * is left exactly as it is, and the next name tried: everything in the chosen one is this
+     * vault's to write over and take away, and those may be the only copies there are.
+     */
+    private suspend fun folderFor(destination: BackupDir, vault: OpenVault, mark: String): Pair<BackupDir, Map<String, Recorded>> {
+        var n = 1
+        while (true) {
+            val folder = destination.directory(if (n == 1) FOLDER else "$FOLDER $n")
+            val (theirs, recorded) = readIndex(folder)
+            val ours = when {
+                theirs != null -> theirs == mark
+                // A list from before vaults were marked is this one's if any file in it is.
+                recorded.isNotEmpty() -> recorded.values.map { it.id }.chunked(PAGE).any { vault.database.files().getAll(it).isNotEmpty() }
+                // Nothing says whose the copies are, so they are nobody's to write over.
+                else -> folder.list().all { it.name.equals(INDEX, ignoreCase = true) }
+            }
+            if (ours) return folder to recorded
+            n++
+        }
     }
 
     /**
-     * The copies a previous run recorded here, as name to the id of the file it copied.
-     *
-     * Empty when there is no list, or it cannot be read, or it is from a version that did not
-     * record the id — and then nothing is skipped and everything is written again, which costs
-     * time but can never pass one file's copy off as another's.
+     * Tells one vault's list from another's. Made from the vault's own key, so it matches nothing
+     * else the vault leaves about, a backup or a recovery sheet say, and gives nothing of it away.
      */
-    private fun readIndex(folder: BackupDir): Map<String, String> = runCatching {
+    private fun markOf(vault: OpenVault): String {
+        val key = vault.keys.deriveKey("export-mark")
+        try {
+            return MARK + key.take(8).joinToString("") { "%02x".format(it) }
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /**
+     * Which vault the list here is of, and the copies a previous run recorded in it, by name.
+     *
+     * Empty when there is no list, or it is from a version that did not record the id. One that is
+     * there but can't be read stops the export: its copies can't be told from anyone else's.
+     */
+    private fun readIndex(folder: BackupDir): Pair<String?, Map<String, Recorded>> {
         val node = folder.list().firstOrNull { it.name.equals(INDEX, ignoreCase = true) }
-            ?: return emptyMap()
-        val rows = mutableMapOf<String, String>()
+            ?: return null to emptyMap()
+        var mark: String? = null
+        val rows = mutableMapOf<String, Recorded>()
         node.read().bufferedReader().useLines { lines ->
-            lines.drop(1).forEach { line ->
+            lines.forEachIndexed { at, line ->
+                if (at == 0) {
+                    mark = splitRow(line).lastOrNull()?.takeIf { it.startsWith(MARK) }
+                    return@forEachIndexed
+                }
                 val fields = splitRow(line)
                 if (fields.size >= 8) {
                     val name = fields[0]
                     val id = fields[7]
-                    if (name.isNotEmpty() && id.isNotEmpty()) rows[name.lowercase()] = id
+                    if (name.isNotEmpty() && id.isNotEmpty()) rows[name.lowercase()] = Recorded(id, line)
                 }
             }
         }
-        rows
-    }.getOrDefault(emptyMap())
+        return mark to rows
+    }
 
     /** Splits one row of the list, honouring the quotes it was written with. */
     private fun splitRow(line: String): List<String> {
@@ -506,11 +669,12 @@ class ExportManager @Inject constructor(
     fun pauseForTimeLimit() {
         if (!_progress.value.running) return
         _progress.update { it.copy(paused = true) }
-        job?.cancel()
+        current?.job?.cancel()
     }
 
     /** Saves one file to a document created with CreateDocument. */
-    fun exportFile(target: Uri, file: VaultFile, startService: Boolean = true): Boolean = run(listOf(file), startService) {
+    fun exportFile(target: Uri, file: VaultFile, startService: Boolean = true): Boolean =
+        run(listOf(file), target.toString(), startService) {
         Target(
             open = { context.contentResolver.openOutputStream(target, "wt") ?: error("That location can't be written to") },
             discard = { runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, target) } },
@@ -518,7 +682,7 @@ class ExportManager @Inject constructor(
     }
 
     fun cancel() {
-        job?.cancel()
+        current?.job?.cancel()
     }
 
     /** Removes a document the save picker created for an export that didn't happen. */
@@ -542,49 +706,36 @@ class ExportManager @Inject constructor(
         false
     }
 
-    private fun run(files: List<VaultFile>, startService: Boolean, targetFor: (VaultFile) -> Target): Boolean {
-        if (_progress.value.running || files.isEmpty()) return false
+    private fun run(files: List<VaultFile>, place: String, startService: Boolean, targetFor: (VaultFile) -> Target): Boolean {
         val vault = session.openVault ?: return false
-        if (startService && !startService()) return false
-        _progress.value = ExportProgress(running = true, total = files.size, bytesTotal = files.sumOf { it.sizeBytes }, inDecoy = vault.isDecoy)
-        autoLock.hold()
-        job = scope.launch {
-            try {
-                for (file in files) {
-                    coroutineContext.ensureActive()
-                    if (session.openVault !== vault) throw kotlinx.coroutines.CancellationException("The vault locked")
-                    val start = _progress.value.bytesDone
-                    val target = targetFor(file)
-                    try {
-                        vault.files.open(file).use { input ->
-                            target.open().use { output ->
-                                copy(input, output, stillOpen = { session.openVault === vault }) { n -> _progress.update { it.copy(bytesDone = start + n) } }
-                            }
+        if (files.isEmpty()) return false
+        return begin(vault, place, startService, ExportProgress(total = files.size, bytesTotal = files.sumOf { it.sizeBytes })) { thisRun ->
+            for (file in files) {
+                thisRun.stillGoing()
+                val start = _progress.value.bytesDone
+                val target = targetFor(file)
+                try {
+                    vault.files.open(file).use { input ->
+                        target.open().use { output ->
+                            copy(input, output, stillOpen = { session.openVault === vault }) { n -> report(thisRun) { it.copy(bytesDone = start + n) } }
                         }
-                        _progress.update { it.copy(done = it.done + 1, exported = it.exported + 1, bytesDone = start + file.sizeBytes) }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        target.discard()
-                        throw e
-                    } catch (e: Exception) {
-                        target.discard()
-                        // The vault closing mid-read is the run being stopped, not the file
-                        // failing to copy.
-                        if (session.openVault !== vault) {
-                            throw kotlinx.coroutines.CancellationException("The vault locked")
-                        }
-                        _progress.update { it.copy(done = it.done + 1, failed = it.failed + 1, bytesDone = start + file.sizeBytes, error = "${file.name}: ${e.message}") }
                     }
+                    report(thisRun) { it.copy(done = it.done + 1, exported = it.exported + 1, bytesDone = start + file.sizeBytes) }
+                } catch (e: CancellationException) {
+                    target.discard()
+                    throw e
+                } catch (e: Exception) {
+                    target.discard()
+                    // The vault closing mid-read is the run being stopped, not the file
+                    // failing to copy.
+                    if (session.openVault !== vault) {
+                        throw CancellationException("The vault locked")
+                    }
+                    report(thisRun) { it.copy(done = it.done + 1, failed = it.failed + 1, bytesDone = start + file.sizeBytes, error = "${file.name}: ${e.message}") }
                 }
-                _progress.update { it.copy(running = false, finished = true) }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                _progress.update { it.copy(running = false, finished = true, cancelled = true) }
-            } catch (e: Exception) {
-                _progress.update { it.copy(running = false, finished = true, error = "The export stopped: ${e.message}") }
-            } finally {
-                autoLock.release()
             }
+            report(thisRun) { it.copy(running = false, finished = true) }
         }
-        return true
     }
 
     private suspend fun copy(input: InputStream, output: OutputStream, stillOpen: () -> Boolean, onProgress: (Long) -> Unit) {
@@ -593,7 +744,7 @@ class ExportManager @Inject constructor(
         var reported = 0L
         while (true) {
             coroutineContext.ensureActive()
-            if (!stillOpen()) throw kotlinx.coroutines.CancellationException("The vault locked")
+            if (!stillOpen()) throw CancellationException("The vault locked")
             val n = input.read(buffer)
             if (n < 0) break
             output.write(buffer, 0, n)
@@ -616,6 +767,9 @@ class ExportManager @Inject constructor(
          * something of the user's that happens to share a name.
          */
         const val FOLDER = "Obscura export"
+
+        /** Begins the mark in the list's first line that says which vault it is of. */
+        private const val MARK = "vault "
 
         /** Everything the copies cannot carry themselves: dates, albums, favourites. */
         const val INDEX = "Obscura index.csv"

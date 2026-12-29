@@ -201,6 +201,9 @@ private fun FinishedCard(
             style = PrismType.heading,
             color = Prism.Paper,
         )
+        progress.folder?.let {
+            Text("Saved in the folder \"$it\".", style = PrismType.body, color = Prism.Muted)
+        }
         if (progress.removed > 0) {
             Text(
                 "%,d older copies were taken away, of files that are no longer in your vault."

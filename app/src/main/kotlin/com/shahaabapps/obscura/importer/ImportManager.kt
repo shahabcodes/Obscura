@@ -86,14 +86,26 @@ class ImportManager @Inject constructor(
     /** Counts batches, so one still winding down can't report over whatever came after it. */
     @Volatile private var run = 0
 
+    /** Lets go of the current batch's hold on the vault, once, however many paths ask. */
+    private var letGo: (() -> Unit)? = null
+
     init {
         // A batch only ever goes into the vault it was started in, so it ends when that one closes.
         scope.launch {
             session.state.collect { state ->
-                val into = into
-                if (into != null && session.openVault !== into) job?.cancel()
-                // Deleted or wiped: what went into it is nothing to do with the next vault.
-                if (state is VaultState.NoVault) forget()
+                synchronized(this@ImportManager) {
+                    if (into != null && session.openVault !== into) {
+                        job?.cancel()
+                        // Over as far as anyone is told, the notification too, though the file it
+                        // was on may take a while to give up.
+                        run++
+                        into = null
+                        letGo?.invoke()
+                        _progress.update { if (it.running) it.copy(running = false, finished = true, cancelled = true, current = null) else it }
+                    }
+                    // Deleted or wiped: what went into it is nothing to do with the next vault.
+                    if (state is VaultState.NoVault && into == null) forget()
+                }
             }
         }
     }
@@ -112,9 +124,14 @@ class ImportManager @Inject constructor(
      */
     fun isImporting(vault: OpenVault): Boolean = _progress.value.running && into === vault
 
+    @Synchronized
     fun start(sources: List<ImportSource>, options: ImportOptions, startService: Boolean = true): Boolean {
         val vault = session.openVault ?: return false
         if (isImporting(vault) || sources.isEmpty()) return false
+        if (into != null) {
+            job?.cancel()
+            letGo?.invoke()
+        }
         synchronized(sealedSources) { sealedSources.clear() }
         into = vault
         val thisRun = ++run
@@ -125,8 +142,13 @@ class ImportManager @Inject constructor(
             inDecoy = vault.isDecoy,
         )
         autoLock.hold()
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        val release = { if (released.compareAndSet(false, true)) autoLock.release() }
+        letGo = release
         if (startService) ContextCompat.startForegroundService(context, Intent(context, ImportService::class.java))
-        job = scope.launch {
+        // ATOMIC: a batch stopped before its first step still runs the finally below, which is what
+        // lets go of the vault.
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             try {
                 for (source in sources) {
                     coroutineContext.ensureActive()
@@ -137,8 +159,8 @@ class ImportManager @Inject constructor(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 report(thisRun) { it.copy(running = false, finished = true, cancelled = true, current = null) }
             } finally {
-                if (run == thisRun) into = null
-                autoLock.release()
+                synchronized(this@ImportManager) { if (run == thisRun) into = null }
+                release()
             }
         }
         return true

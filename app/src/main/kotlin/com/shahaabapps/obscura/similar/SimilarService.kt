@@ -64,7 +64,14 @@ class SimilarService : Service() {
             notification(indexer.progress.value),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
         )
-        if (following) return START_NOT_STICKY
+        if (following) {
+            // Over before this start arrived, so the follower below has nothing more to hear.
+            if (!indexer.progress.value.running) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
         following = true
         scope.launch {
             indexer.progress

@@ -14,9 +14,15 @@ section as the GitHub release notes.
 ### Security
 - Turning the screen off, or flipping the phone face down, in the second a vault is opening now stops it from opening. Before, it could open anyway and lock later.
 - The decoy no longer says "an import is already running" about an import that was cut off in the real vault.
+- The decoy can no longer briefly show how many photos the real vault was reading, and can export to another folder at once even if an export cut off in the real vault is still letting go of a slow drive.
+- What "Best of" picked, and the name of a file an export stumbled over, leave memory when the vault locks.
+- Work left over from a vault already locked can no longer lock the next one opened.
 
 ### Fixed
 - An export cut short when the vault locked now says so the next time that vault is opened.
+- "Export everything" to a drive that already holds another vault's export no longer replaces or removes those copies. It makes a folder of its own beside them, such as "Obscura export 2", and says so.
+- An export started again after a lock waits for the one that was cut off to finish letting go of a slow drive, so the old one can't take away a copy the new one has just made.
+- An export cut short while copying, even by the app being killed or the drive pulled out, still remembers the copies it hadn't come to, so copies of files you have since shredded are still taken away by the next one. One that can't be taken away is now said to be there.
 - With very large text or the phone sideways, Search's loading message no longer sits behind the tab bar.
 - Home's wide tiles grow with very large text instead of cutting it off.
 

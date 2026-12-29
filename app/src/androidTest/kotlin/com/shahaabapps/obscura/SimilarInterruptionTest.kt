@@ -364,6 +364,8 @@ class SimilarInterruptionTest {
     /** The decoy has its own index: neither vault's looks may cross to the other. */
     @Test
     fun theDecoyKeepsItsOwnLooks() = runBlocking {
+        // On screen, or the delay an earlier test left running would lock the vault under this one.
+        launch()
         val decoy = "harbour lantern thicket pebble"
         val real = entry.session().openVault!!
         SimilarScanner.index(context, real, { entry.session().openVault === real }) { _, _ -> }
