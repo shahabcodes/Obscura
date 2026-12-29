@@ -11,6 +11,7 @@ import com.shahaabapps.obscura.ui.screens.formatBytes
 import com.shahaabapps.obscura.vault.AutoLock
 import com.shahaabapps.obscura.vault.ShredUndo
 import com.shahaabapps.obscura.vault.VaultSession
+import com.shahaabapps.obscura.vault.VaultState
 import com.shahaabapps.obscura.vault.VaultStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -42,6 +43,8 @@ data class BackupState(
     val outcome: BackupOutcome? = null,
     /** Which vault was backed up. The other one never sees it. */
     val inDecoy: Boolean = false,
+    /** About a backup of a vault, rather than a restore. */
+    val ofVault: Boolean = false,
 )
 
 /** Where the backup goes, remembered between runs. */
@@ -71,14 +74,36 @@ class BackupManager @Inject constructor(
 
     private val prefix: String get() = if (session.openVault?.isDecoy == true) "decoy." else ""
 
+    /** Counts backups, so one still winding down can't report over whatever came after it. */
+    @Volatile private var run = 0
+
     init {
-        // The vault was deleted or wiped: its last backup is nothing to do with the next one.
         scope.launch {
-            session.state.collect {
-                if (it is com.shahaabapps.obscura.vault.VaultState.NoVault && _state.value.outcome is BackupOutcome.BackedUp) dismiss()
+            session.state.collect { state ->
+                val now = _state.value
+                when {
+                    // Deleted or wiped: its backups are nothing to do with the next vault.
+                    state is VaultState.NoVault && now.running != BackupJob.RESTORE && now.outcome != BackupOutcome.Restored -> {
+                        run++
+                        if (now.running != null || now.ofVault) _state.value = BackupState()
+                    }
+                    // The decoy is open, or the real vault after it: a backup of the other one ends
+                    // here, so that neither its notification nor a busy screen gives it away.
+                    state is VaultState.Unlocked && now.running == BackupJob.BACKUP && state.vault.isDecoy != now.inDecoy -> {
+                        run++
+                        _state.value = BackupState(
+                            outcome = BackupOutcome.Failed("The backup stopped when the vault closed. Run it again to finish it."),
+                            inDecoy = now.inDecoy, ofVault = true,
+                        )
+                    }
+                }
             }
         }
     }
+
+    private fun report(of: Int, change: (BackupState) -> BackupState) = _state.update { if (run == of) change(it) else it }
+
+    private fun goOn(of: Int) = check(run == of) { "Stopped" }
 
     fun location(): BackupLocation? {
         val uri = prefs.getString(prefix + "location", null)?.let(Uri::parse) ?: return null
@@ -114,11 +139,12 @@ class BackupManager @Inject constructor(
         val vault = session.openVault ?: return false
         if (_state.value.running != null) return false
         if (importManager.progress.value.running) {
-            _state.value = BackupState(outcome = BackupOutcome.Failed("Wait for the import to finish, then back up."), inDecoy = vault.isDecoy)
+            _state.value = BackupState(outcome = BackupOutcome.Failed("Wait for the import to finish, then back up."), inDecoy = vault.isDecoy, ofVault = true)
             return false
         }
         val keyPrefix = prefix
-        _state.value = BackupState(running = BackupJob.BACKUP, inDecoy = vault.isDecoy)
+        val thisRun = ++run
+        _state.value = BackupState(running = BackupJob.BACKUP, inDecoy = vault.isDecoy, ofVault = true)
         autoLock.hold()
         if (startService) ContextCompat.startForegroundService(context, Intent(context, BackupService::class.java))
         scope.launch {
@@ -129,9 +155,13 @@ class BackupManager @Inject constructor(
                 } else {
                     // Files still waiting to be shredded are destroyed first, not copied out.
                     val ready = { runBlocking { shredUndo.settled(vault) { checkpoint(vault) } } }
-                    val result = engine.backup(destination, checkpoint = ready) { p -> _state.update { it.copy(progress = p) } }
-                    _state.update { it.copy(progress = it.progress.copy(phase = "Checking the backup")) }
+                    val result = engine.backup(destination, checkpoint = ready) { p ->
+                        goOn(thisRun)
+                        report(thisRun) { it.copy(progress = p) }
+                    }
+                    report(thisRun) { it.copy(progress = it.progress.copy(phase = "Checking the backup")) }
                     val verify = engine.verify(destination)
+                    goOn(thisRun)
                     if (verify.ok) prefs.edit().putLong(keyPrefix + "lastAt", System.currentTimeMillis()).apply()
                     BackupOutcome.BackedUp(result, verify)
                 }
@@ -140,7 +170,7 @@ class BackupManager @Inject constructor(
             } finally {
                 autoLock.release()
             }
-            _state.update { it.copy(running = null, outcome = outcome) }
+            report(thisRun) { it.copy(running = null, outcome = outcome) }
         }
         return true
     }

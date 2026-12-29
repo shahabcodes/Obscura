@@ -39,13 +39,14 @@ import com.shahaabapps.obscura.vault.ShredUndo
 import com.shahaabapps.obscura.vault.VaultFile
 import com.shahaabapps.obscura.vault.VaultSession
 import com.shahaabapps.obscura.vault.VaultState
+import com.shahaabapps.obscura.vault.onlyOwn
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /**
  * Selecting files on screens other than the gallery: an album, Favourites, search results. Held
@@ -63,7 +64,7 @@ class FileSelectionViewModel @Inject constructor(
     private val _ids = MutableStateFlow<Set<String>>(emptySet())
     val ids: StateFlow<Set<String>> = _ids.asStateFlow()
 
-    val export: StateFlow<ExportProgress> = exportManager.progress
+    val export: StateFlow<ExportProgress> = session.onlyOwn(exportManager.progress, viewModelScope, ExportProgress()) { it.inDecoy }
 
     private var picking = false
 

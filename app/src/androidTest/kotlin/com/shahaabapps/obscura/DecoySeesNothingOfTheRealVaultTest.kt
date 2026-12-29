@@ -45,6 +45,10 @@ class DecoySeesNothingOfTheRealVaultTest {
     private val decoy = "harbour lantern thicket pebble"
     private var scenario: ActivityScenario<MainActivity>? = null
 
+    private companion object {
+        const val CHUNKS = 80
+    }
+
     private class Photo(private val bytes: ByteArray) : ImportSource {
         override val displayName = "holiday.jpg"
         override val mimeType = "image/jpeg"
@@ -133,6 +137,66 @@ class DecoySeesNothingOfTheRealVaultTest {
         lockThenOpen(fixture.PASSPHRASE)
         tab("Import files")
         compose.waitUntilAtLeastOneExists(hasText("Import more"), 10_000)
+    }
+
+    /** The files left to import when the decoy is opened belong to the real vault, or nowhere. */
+    @Test
+    fun anImportNeverCarriesOnIntoTheDecoy() {
+        runBlocking { assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null)) }
+        val slow = object : ImportSource {
+            override val displayName = "long.bin"
+            override val mimeType = "application/octet-stream"
+            override val lastModified: Long? = 1_700_000_000_000
+            override val sizeBytes: Long = CHUNKS * 65_536L
+            override fun deleteOriginal() = true
+            override fun open() = object : java.io.InputStream() {
+                private var left = CHUNKS
+                override fun read(): Int = throw UnsupportedOperationException()
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (left-- <= 0) return -1
+                    Thread.sleep(100)
+                    return minOf(len, 65_536)
+                }
+            }
+        }
+        val rest = List(3) { Photo(fixture.jpeg() + ByteArray(it + 1)) }
+        assertTrue(manager.start(listOf(slow) + rest, ImportOptions(), startService = false))
+        Thread.sleep(500)
+        // Covered by the lock screen, still importing; then the decoy's passphrase is typed.
+        instrumentation.runOnMainSync { session.cover() }
+        runBlocking { assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.unlockWithPassphrase(decoy.toCharArray())) }
+        assertTrue(session.openVault!!.isDecoy)
+        val end = System.currentTimeMillis() + 40_000
+        while (manager.progress.value.running && System.currentTimeMillis() < end) Thread.sleep(50)
+        Thread.sleep(1_000)
+        assertEquals("files that reached the decoy", 0, runBlocking { session.openVault!!.database.files().all().size })
+        assertTrue("the batch ended as stopped", manager.progress.value.cancelled)
+        assertEquals("no original offered for removal", 0, manager.deletableOriginals)
+    }
+
+    /** A real backup under way must not keep running, or keep its notification up, in the decoy. */
+    @Test
+    fun aBackupStopsWhenTheDecoyOpens() {
+        val backups = fixture.entry.backupManager()
+        runBlocking {
+            assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null))
+            repeat(60) { session.openVault!!.files.put(ByteArray(2_000_000) { i -> (i * it).toByte() }.inputStream(), com.shahaabapps.obscura.vault.IncomingFile("f$it.bin", "application/octet-stream", 1_700_000_000_000)) }
+        }
+        val folder = java.io.File(instrumentation.targetContext.cacheDir, "decoy-backup").apply { deleteRecursively(); mkdirs() }
+        try {
+            assertTrue(backups.backup(com.shahaabapps.obscura.backup.FileBackupDir(folder), startService = false))
+            instrumentation.runOnMainSync { session.cover() }
+            runBlocking { session.unlockWithPassphrase(decoy.toCharArray()) }
+            assertTrue(session.openVault!!.isDecoy)
+            val end = System.currentTimeMillis() + 3_000
+            while (backups.state.value.running != null && System.currentTimeMillis() < end) Thread.sleep(20)
+            assertEquals(null, backups.state.value.running)
+            Thread.sleep(1_000)
+            assertEquals("nothing is recorded in the decoy", null, backups.lastBackupAt())
+        } finally {
+            folder.deleteRecursively()
+            backups.dismiss()
+        }
     }
 
     @Test

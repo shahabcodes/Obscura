@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.shahaabapps.obscura.vault.AutoLock
 import com.shahaabapps.obscura.vault.IncomingFile
+import com.shahaabapps.obscura.vault.OpenVault
 import com.shahaabapps.obscura.vault.VaultSession
 import com.shahaabapps.obscura.vault.VaultState
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -79,15 +80,38 @@ class ImportManager @Inject constructor(
 
     val deletableOriginals: Int get() = synchronized(sealedSources) { sealedSources.size }
 
+    /** The vault the running batch goes into. */
+    @Volatile private var into: OpenVault? = null
+
+    /** Counts batches, so one still winding down can't report over whatever came after it. */
+    @Volatile private var run = 0
+
     init {
-        // The vault was deleted or wiped: what went into it is nothing to do with the next one.
-        scope.launch { session.state.collect { if (it is VaultState.NoVault) reset() } }
+        // A batch only ever goes into the vault it was started in, so it ends when that one closes.
+        scope.launch {
+            session.state.collect { state ->
+                val into = into
+                if (into != null && session.openVault !== into) job?.cancel()
+                // Deleted or wiped: what went into it is nothing to do with the next vault.
+                if (state is VaultState.NoVault) forget()
+            }
+        }
+    }
+
+    private fun report(of: Int, change: (ImportProgress) -> ImportProgress) = _progress.update { if (run == of) change(it) else it }
+
+    private fun forget() {
+        run++
+        _progress.value = ImportProgress()
+        synchronized(sealedSources) { sealedSources.clear() }
     }
 
     fun start(sources: List<ImportSource>, options: ImportOptions, startService: Boolean = true): Boolean {
         if (_progress.value.running || sources.isEmpty()) return false
         val vault = session.openVault ?: return false
         synchronized(sealedSources) { sealedSources.clear() }
+        into = vault
+        val thisRun = ++run
         _progress.value = ImportProgress(
             running = true,
             total = sources.size,
@@ -100,12 +124,14 @@ class ImportManager @Inject constructor(
             try {
                 for (source in sources) {
                     coroutineContext.ensureActive()
-                    importOne(source, options)
+                    if (session.openVault !== vault) throw kotlinx.coroutines.CancellationException("The vault locked")
+                    importOne(vault, thisRun, source, options)
                 }
-                _progress.update { it.copy(running = false, finished = true, current = null) }
+                report(thisRun) { it.copy(running = false, finished = true, current = null) }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                _progress.update { it.copy(running = false, finished = true, cancelled = true, current = null) }
+                report(thisRun) { it.copy(running = false, finished = true, cancelled = true, current = null) }
             } finally {
+                if (run == thisRun) into = null
                 autoLock.release()
             }
         }
@@ -142,15 +168,15 @@ class ImportManager @Inject constructor(
         deleted to kept
     }
 
-    private suspend fun importOne(source: ImportSource, options: ImportOptions) {
-        _progress.update { it.copy(current = source.displayName) }
+    /** Seals one file into [vault], and no other: the one open now may be the decoy. */
+    private suspend fun importOne(vault: OpenVault, thisRun: Int, source: ImportSource, options: ImportOptions) {
+        report(thisRun) { it.copy(current = source.displayName) }
         val startBytes = _progress.value.bytesDone
         try {
-            val vault = session.openVault ?: throw IllegalStateException("The vault was locked")
             val info = metadata.read(source)
             var removedLocation = false
             val sealed = source.open().use { raw ->
-                val counting = CountingStream(raw) { read -> _progress.update { it.copy(bytesDone = startBytes + read) } }
+                val counting = CountingStream(raw, stillOpen = { session.openVault === vault }) { read -> report(thisRun) { it.copy(bytesDone = startBytes + read) } }
                 // The scrubber rewrites the metadata header up front, so it already knows
                 // whether location data was present before any pixels are sealed.
                 val stream: InputStream = if (options.stripLocation && source.mimeType == "image/jpeg") {
@@ -164,7 +190,7 @@ class ImportManager @Inject constructor(
                     skipIfDuplicate = options.skipDuplicates,
                 )
             }
-            _progress.update {
+            report(thisRun) {
                 it.copy(
                     processed = it.processed + 1,
                     sealed = it.sealed + if (sealed != null) 1 else 0,
@@ -174,11 +200,13 @@ class ImportManager @Inject constructor(
                 )
             }
             // A duplicate's original is safe to delete too: its contents are already in the vault.
-            synchronized(sealedSources) { sealedSources += source }
+            synchronized(sealedSources) { if (run == thisRun) sealedSources += source }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            _progress.update {
+            // The vault closing mid-file is the batch being stopped, not the file failing.
+            if (session.openVault !== vault) throw kotlinx.coroutines.CancellationException("The vault locked")
+            report(thisRun) {
                 it.copy(
                     processed = it.processed + 1,
                     failed = it.failed + 1,
@@ -186,12 +214,11 @@ class ImportManager @Inject constructor(
                     error = "${source.displayName}: ${e.message}",
                 )
             }
-            if (session.openVault == null) throw kotlinx.coroutines.CancellationException("Vault locked")
         }
     }
 
     /** Reports bytes read, at most every 256 KB, for the progress bar. */
-    private class CountingStream(input: InputStream, private val onProgress: (Long) -> Unit) : FilterInputStream(input) {
+    private class CountingStream(input: InputStream, private val stillOpen: () -> Boolean, private val onProgress: (Long) -> Unit) : FilterInputStream(input) {
         private var count = 0L
         private var lastReported = 0L
 
@@ -200,6 +227,7 @@ class ImportManager @Inject constructor(
         override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) advance(it.toLong()) }
 
         private fun advance(n: Long) {
+            if (!stillOpen()) throw java.io.IOException("The vault locked")
             count += n
             if (count - lastReported >= 256 * 1024) {
                 lastReported = count

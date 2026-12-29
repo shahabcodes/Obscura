@@ -4,8 +4,10 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shahaabapps.obscura.export.ExportManager
+import com.shahaabapps.obscura.export.ExportProgress
 import com.shahaabapps.obscura.vault.AutoLock
 import com.shahaabapps.obscura.vault.VaultSession
+import com.shahaabapps.obscura.vault.onlyOwn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +36,7 @@ class ExportAllViewModel @Inject constructor(
     private val _state = MutableStateFlow(ExportAllState())
     val state: StateFlow<ExportAllState> = _state.asStateFlow()
 
-    val progress = exports.progress
+    val progress = session.onlyOwn(exports.progress, viewModelScope, ExportProgress()) { it.inDecoy }
 
     init {
         refresh()

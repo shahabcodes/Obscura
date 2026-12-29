@@ -16,6 +16,7 @@ import com.shahaabapps.obscura.vault.BULK_CHUNK
 import com.shahaabapps.obscura.vault.VaultFile
 import com.shahaabapps.obscura.vault.VaultSession
 import com.shahaabapps.obscura.vault.VaultState
+import com.shahaabapps.obscura.vault.onlyOwn
 import com.shahaabapps.obscura.vault.whileOpen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -205,7 +206,7 @@ class GalleryViewModel @Inject constructor(
 
     // ---- Export and share ----
 
-    val export: StateFlow<ExportProgress> = exportManager.progress
+    val export: StateFlow<ExportProgress> = session.onlyOwn(exportManager.progress, viewModelScope, ExportProgress()) { it.inDecoy }
 
     private var picking = false
 

@@ -47,6 +47,8 @@ data class ExportProgress(
     /** Copies taken away because the files they were made from are no longer in the vault. */
     val removed: Int = 0,
     val error: String? = null,
+    /** Which vault the copies come from. The other one never sees it. */
+    val inDecoy: Boolean = false,
 ) {
     val fraction: Float
         get() = when {
@@ -127,7 +129,7 @@ class ExportManager @Inject constructor(
         val vault = session.openVault ?: return false
         if (startService && !startService()) return false
 
-        _progress.value = ExportProgress(running = true)
+        _progress.value = ExportProgress(running = true, inDecoy = vault.isDecoy)
         autoLock.hold()
         job = scope.launch {
             var index: java.io.Writer? = null
@@ -526,21 +528,21 @@ class ExportManager @Inject constructor(
         ContextCompat.startForegroundService(context, Intent(context, ExportService::class.java))
         true
     } catch (e: Exception) {
-        _progress.value = ExportProgress(finished = true, error = "The export couldn't start: ${e.message}")
+        _progress.value = ExportProgress(finished = true, error = "The export couldn't start: ${e.message}", inDecoy = session.openVault?.isDecoy == true)
         false
     }
 
     private fun run(files: List<VaultFile>, startService: Boolean, targetFor: (VaultFile) -> Target): Boolean {
-        if (_progress.value.running || files.isEmpty() || session.openVault == null) return false
+        if (_progress.value.running || files.isEmpty()) return false
+        val vault = session.openVault ?: return false
         if (startService && !startService()) return false
-        _progress.value = ExportProgress(running = true, total = files.size, bytesTotal = files.sumOf { it.sizeBytes })
+        _progress.value = ExportProgress(running = true, total = files.size, bytesTotal = files.sumOf { it.sizeBytes }, inDecoy = vault.isDecoy)
         autoLock.hold()
-        val vault = session.openVault
         job = scope.launch {
             try {
                 for (file in files) {
                     coroutineContext.ensureActive()
-                    if (vault == null || session.openVault !== vault) throw kotlinx.coroutines.CancellationException("The vault locked")
+                    if (session.openVault !== vault) throw kotlinx.coroutines.CancellationException("The vault locked")
                     val start = _progress.value.bytesDone
                     val target = targetFor(file)
                     try {

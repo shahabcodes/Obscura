@@ -11,6 +11,7 @@ section as the GitHub release notes.
 ## [0.24.2] - 2026-12-29
 
 ### Security
+- **An import can no longer carry on into the wrong vault.** If the decoy was opened while the real vault was still importing, the files left to import could be sealed into the decoy. An import now belongs to the vault it was started in and stops when that vault closes. A backup stops too when the other vault is opened.
 - **The decoy vault no longer shows traces of the real one.** If Obscura was still running after the real vault was open, the decoy could show the real vault's last import, a finished backup, or a message in Settings saying the decoy had been set up, and briefly its album names. Locking now drops every tab, and each vault only sees its own imports and backups.
 
 ### Fixed
