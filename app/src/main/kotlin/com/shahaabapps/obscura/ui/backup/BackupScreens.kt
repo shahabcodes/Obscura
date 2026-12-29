@@ -64,6 +64,7 @@ import com.shahaabapps.obscura.ui.screens.formatBytes
 import com.shahaabapps.obscura.ui.theme.Prism
 import com.shahaabapps.obscura.ui.theme.PrismType
 import com.shahaabapps.obscura.vault.AutoLock
+import com.shahaabapps.obscura.vault.onlyOwn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,8 +78,9 @@ data class BackupInfo(val location: BackupLocation? = null, val lastBackupAt: Lo
 class BackupViewModel @Inject constructor(
     private val manager: BackupManager,
     private val autoLock: AutoLock,
+    session: com.shahaabapps.obscura.vault.VaultSession,
 ) : ViewModel() {
-    val state: StateFlow<BackupState> = manager.state
+    val state: StateFlow<BackupState> = session.onlyOwn(manager.state, viewModelScope, BackupState()) { it.inDecoy }
 
     private val _info = MutableStateFlow(load())
     val info: StateFlow<BackupInfo> = _info.asStateFlow()

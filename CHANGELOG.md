@@ -10,6 +10,9 @@ section as the GitHub release notes.
 
 ## [0.24.2] - 2026-12-29
 
+### Security
+- **The decoy vault no longer shows traces of the real one.** If Obscura was still running after the real vault was open, the decoy could show the real vault's last import, a finished backup, or a message in Settings saying the decoy had been set up, and briefly its album names. Locking now drops every tab, and each vault only sees its own imports and backups.
+
 ### Fixed
 - Search now shows that it's working: a loading indicator while photos are being read or looked through, and a moving bar while a new filter or order is applied. It no longer says "Nothing close" before every photo has been looked at.
 - Locking now also forgets how you searched. "Best looking" and "Top 10" could stay chosen when another vault was opened, and the last results stayed in memory, unseen.

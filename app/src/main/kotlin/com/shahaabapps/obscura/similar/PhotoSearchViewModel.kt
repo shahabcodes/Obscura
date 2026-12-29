@@ -140,7 +140,7 @@ class PhotoSearchViewModel @Inject constructor(
                     .map { ids -> ids.toHashSet() }
                     .distinctUntilChanged()
                     .map { present -> m.copy(files = m.files.filter { it.id in present }) }
-                    .whileOpen(PhotoMatches(m.query))
+                    .whileOpen(PhotoMatches(m.query, searched = true, failed = true, turn = m.turn))
             }
         }
         .flowOn(Dispatchers.Default)

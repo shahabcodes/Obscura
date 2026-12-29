@@ -10,6 +10,8 @@ import com.shahaabapps.obscura.importer.ImportProgress
 import com.shahaabapps.obscura.importer.ImportSource
 import com.shahaabapps.obscura.importer.SourceResolver
 import com.shahaabapps.obscura.vault.AutoLock
+import com.shahaabapps.obscura.vault.VaultSession
+import com.shahaabapps.obscura.vault.onlyOwn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,7 @@ class ImportViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val manager: ImportManager,
     private val autoLock: AutoLock,
+    private val session: VaultSession,
 ) : ViewModel() {
 
     private var pickerOpen = false
@@ -73,9 +76,9 @@ class ImportViewModel @Inject constructor(
         ),
     )
     val state: StateFlow<ImportScreenState> = _state.asStateFlow()
-    val progress: StateFlow<ImportProgress> = manager.progress
+    val progress: StateFlow<ImportProgress> = session.onlyOwn(manager.progress, viewModelScope, ImportProgress()) { it.inDecoy }
 
-    val deletableOriginals: Int get() = manager.deletableOriginals
+    val deletableOriginals: Int get() = if (manager.progress.value.inDecoy == (session.openVault?.isDecoy == true)) manager.deletableOriginals else 0
 
     fun setSkipDuplicates(value: Boolean) = updateOptions(_state.value.options.copy(skipDuplicates = value))
 

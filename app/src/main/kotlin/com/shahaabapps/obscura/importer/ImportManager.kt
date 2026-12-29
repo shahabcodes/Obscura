@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import com.shahaabapps.obscura.vault.AutoLock
 import com.shahaabapps.obscura.vault.IncomingFile
 import com.shahaabapps.obscura.vault.VaultSession
+import com.shahaabapps.obscura.vault.VaultState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,8 @@ data class ImportProgress(
     val error: String? = null,
     val originalsDeleted: Int = 0,
     val originalsKept: Int = 0,
+    /** Which vault the batch went into. The other one never sees it. */
+    val inDecoy: Boolean = false,
 ) {
     val fraction: Float
         get() = when {
@@ -76,13 +79,20 @@ class ImportManager @Inject constructor(
 
     val deletableOriginals: Int get() = synchronized(sealedSources) { sealedSources.size }
 
+    init {
+        // The vault was deleted or wiped: what went into it is nothing to do with the next one.
+        scope.launch { session.state.collect { if (it is VaultState.NoVault) reset() } }
+    }
+
     fun start(sources: List<ImportSource>, options: ImportOptions, startService: Boolean = true): Boolean {
-        if (_progress.value.running || sources.isEmpty() || session.openVault == null) return false
+        if (_progress.value.running || sources.isEmpty()) return false
+        val vault = session.openVault ?: return false
         synchronized(sealedSources) { sealedSources.clear() }
         _progress.value = ImportProgress(
             running = true,
             total = sources.size,
             bytesTotal = sources.sumOf { it.sizeBytes ?: 0L },
+            inDecoy = vault.isDecoy,
         )
         autoLock.hold()
         if (startService) ContextCompat.startForegroundService(context, Intent(context, ImportService::class.java))

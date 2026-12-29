@@ -182,12 +182,14 @@ fun ObscuraNavHost(
     LaunchedEffect(vaultState, current, covered) {
         val showsLock = vaultState is VaultState.Locked || (vaultState is VaultState.Unlocked && covered)
         if (showsLock && current != null && current !in Routes.lockedSafe) {
+            navController.forgetTabs()
             navController.navigate(Routes.UNLOCK) { popUpTo(0) { inclusive = true } }
         }
         // Wipe-after-10 destroyed the vault: start over from the welcome screen.
         if (vaultState is VaultState.NoVault && current != null && current != Routes.WELCOME && !current.startsWith("setup") && current != Routes.RESTORE) {
             LastPlace.forget()
             Lineup.clear()
+            navController.forgetTabs()
             navController.navigate(Routes.WELCOME) { popUpTo(0) { inclusive = true } }
         }
     }
@@ -480,6 +482,12 @@ private fun lineupArgument() = androidx.navigation.navArgument("in") {
     nullable = true
     defaultValue = null
 }
+
+/**
+ * Drops every tab put aside by [navigateToTab], with all its screens remember. Popping what is on
+ * show leaves them, and the next vault opened may be the decoy.
+ */
+private fun NavHostController.forgetTabs() = graph.forEach { clearBackStack(it.id) }
 
 /** Switches tabs without stacking duplicates, keeping Home as the root. */
 private fun NavHostController.navigateToTab(route: String) {

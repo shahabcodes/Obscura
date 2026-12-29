@@ -20,7 +20,6 @@ import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -79,7 +78,7 @@ class AlbumsViewModel @Inject constructor(private val session: VaultSession) : V
             (s as? VaultState.Unlocked)?.vault?.database?.albums()?.observeSummaries()?.whileOpen(emptyList())
                 ?: flowOf(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(viewModelScope, forgottenOn(session.gone()), null)
 
     /**
      * Favourites, shown as an album of their own beside the user's: every file with a heart,
@@ -100,7 +99,7 @@ class AlbumsViewModel @Inject constructor(private val session: VaultSession) : V
                 coverId = files.firstOrNull { it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO }?.id,
             )
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(viewModelScope, forgottenOn(session.gone()), null)
 
     fun album(id: String) =
         if (id == FAVOURITES) favourites.map { it?.let { f -> Album(f.id, f.name, f.color, 0) } }

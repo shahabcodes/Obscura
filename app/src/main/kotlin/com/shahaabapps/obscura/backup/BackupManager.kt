@@ -40,6 +40,8 @@ data class BackupState(
     val running: BackupJob? = null,
     val progress: BackupProgress = BackupProgress(),
     val outcome: BackupOutcome? = null,
+    /** Which vault was backed up. The other one never sees it. */
+    val inDecoy: Boolean = false,
 )
 
 /** Where the backup goes, remembered between runs. */
@@ -68,6 +70,15 @@ class BackupManager @Inject constructor(
     val state: StateFlow<BackupState> = _state.asStateFlow()
 
     private val prefix: String get() = if (session.openVault?.isDecoy == true) "decoy." else ""
+
+    init {
+        // The vault was deleted or wiped: its last backup is nothing to do with the next one.
+        scope.launch {
+            session.state.collect {
+                if (it is com.shahaabapps.obscura.vault.VaultState.NoVault && _state.value.outcome is BackupOutcome.BackedUp) dismiss()
+            }
+        }
+    }
 
     fun location(): BackupLocation? {
         val uri = prefs.getString(prefix + "location", null)?.let(Uri::parse) ?: return null
@@ -103,11 +114,11 @@ class BackupManager @Inject constructor(
         val vault = session.openVault ?: return false
         if (_state.value.running != null) return false
         if (importManager.progress.value.running) {
-            _state.value = BackupState(outcome = BackupOutcome.Failed("Wait for the import to finish, then back up."))
+            _state.value = BackupState(outcome = BackupOutcome.Failed("Wait for the import to finish, then back up."), inDecoy = vault.isDecoy)
             return false
         }
         val keyPrefix = prefix
-        _state.value = BackupState(running = BackupJob.BACKUP)
+        _state.value = BackupState(running = BackupJob.BACKUP, inDecoy = vault.isDecoy)
         autoLock.hold()
         if (startService) ContextCompat.startForegroundService(context, Intent(context, BackupService::class.java))
         scope.launch {
