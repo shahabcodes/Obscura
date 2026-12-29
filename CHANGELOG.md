@@ -8,6 +8,8 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-29
+
 ### Fixed
 - Search now shows that it's working: a loading indicator while photos are being read or looked through, and a moving bar while a new filter or order is applied. It no longer says "Nothing close" before every photo has been looked at.
 
