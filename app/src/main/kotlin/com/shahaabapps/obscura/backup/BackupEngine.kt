@@ -22,7 +22,15 @@ data class BackupProgress(
 }
 
 /** [skipped] counts files shredded while the backup ran; they are simply not in it. */
-data class BackupResult(val copied: Int, val unchanged: Int, val removed: Int, val bytesCopied: Long, val skipped: Int = 0)
+data class BackupResult(
+    val copied: Int,
+    val unchanged: Int,
+    val removed: Int,
+    val bytesCopied: Long,
+    val skipped: Int = 0,
+    /** Shredded files the drive would not let go of. They are still sealed there. */
+    val kept: Int = 0,
+)
 
 /** The destination lacks [missingBytes] of free space. Nothing was copied. */
 class BackupSpaceException(val missingBytes: Long) : IOException("Not enough free space on the drive")
@@ -109,7 +117,16 @@ class BackupEngine(private val vaultRoot: File, private val goOn: () -> Unit = {
         fun report(phase: String) = onProgress(BackupProgress(phase, done, local.size + 2, bytesDone, bytesTotal))
 
         report("Removing shredded files")
-        for ((dir, node) in shredded) dir.delete(node.name)
+        // One the drive won't let go of must not keep everything new from being backed up.
+        var kept = 0
+        for ((dir, node) in shredded) {
+            goOn()
+            try {
+                dir.delete(node.name)
+            } catch (e: Exception) {
+                kept++
+            }
+        }
 
         // The database right after the checkpoint, so it matches the blobs about to be copied.
         report("Copying the encrypted index")
@@ -132,7 +149,7 @@ class BackupEngine(private val vaultRoot: File, private val goOn: () -> Unit = {
         done++
         root.write(MANIFEST).use { it.write(manifest().toByteArray()) }
         report("Done")
-        return BackupResult(copied, local.size - toCopy.size, shredded.size, bytesDone, skipped)
+        return BackupResult(copied, local.size - toCopy.size, shredded.size - kept, bytesDone, skipped, kept)
     }
 
     /** Checks the backup holds every sealed file at the right size and the current header. */

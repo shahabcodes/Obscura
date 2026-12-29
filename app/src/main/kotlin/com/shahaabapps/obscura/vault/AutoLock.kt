@@ -86,6 +86,18 @@ class AutoLock @Inject constructor(
                 awaySince = 0L
             }
         }
+        // Another vault opened in place of a covered one: the screen going off was settled by the
+        // lock screen it was opened from. Left standing, it would lock the new vault the next time
+        // the user came back from a picker. When the app left the screen is not touched, since that
+        // can only be a stint away still going on.
+        session.onOpened = { vault ->
+            onMain {
+                // Closed or covered again before this ran: that is a lock of its own.
+                if (session.openVault !== vault || session.covered.value) return@onMain
+                if (owedBy !== vault) forgetPending()
+                screenWentOff = false
+            }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
         ContextCompat.registerReceiver(
             context,

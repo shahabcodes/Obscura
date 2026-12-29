@@ -159,6 +159,9 @@ class VaultSession @Inject constructor(
     /** Called (on any thread) when unlocking takes the lock screen away from a [covered] vault. */
     @Volatile var onUncovered: (() -> Unit)? = null
 
+    /** Called (on any thread) when a vault has been opened, rather than only shown again. */
+    @Volatile var onOpened: ((OpenVault) -> Unit)? = null
+
     /**
      * How many times locking was asked for, open vault or not. An unlock takes about a second, and
      * one that was asked for before the last lock (the screen went off meanwhile) must not open.
@@ -655,5 +658,6 @@ class VaultSession @Inject constructor(
             }
             throw LockedMeanwhile()
         }
+        onOpened?.invoke(vault)
     }
 }

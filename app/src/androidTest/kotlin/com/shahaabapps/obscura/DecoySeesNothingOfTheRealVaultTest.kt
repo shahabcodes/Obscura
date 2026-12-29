@@ -213,6 +213,52 @@ class DecoySeesNothingOfTheRealVaultTest {
         compose.waitUntilAtLeastOneExists(hasText("Enter your passphrase."), 20_000)
     }
 
+    /**
+     * The screen went off and straight back on, too briefly for the app to be stopped and started,
+     * with work running in the real vault. Opening the decoy settles that: it must not lock the
+     * first time the user comes back from a picker, losing what they picked.
+     */
+    @Test
+    fun aBriefScreenOffDoesNotLockTheDecoyOnItsFirstReturn() {
+        val autoLock = fixture.entry.autoLock()
+        runBlocking { assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null)) }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 20_000)
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)
+        }
+        autoLock.hold()
+        try {
+            TestScreen.sleep()
+            Thread.sleep(1_000)
+            assertTrue("covered while the work runs", session.covered.value)
+            TestScreen.wake()
+            compose.waitUntilAtLeastOneExists(hasText("Enter your passphrase."), 20_000)
+            // The screen going off again, as the app hears of it when it was never stopped.
+            instrumentation.runOnMainSync {
+                com.shahaabapps.obscura.vault.AutoLock::class.java.getDeclaredField("screenWentOff").apply { isAccessible = true }.setBoolean(autoLock, true)
+            }
+            compose.onNode(hasSetTextAction()).performTextInput(decoy)
+            compose.onNodeWithText("Unlock").performClick()
+            compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 20_000)
+            instrumentation.runOnMainSync {
+                autoLock.onStop(owner)
+                autoLock.onStart(owner)
+            }
+            Thread.sleep(500)
+            assertTrue("the decoy stays open", session.openVault?.isDecoy == true && !session.covered.value)
+        } finally {
+            autoLock.release()
+        }
+        Thread.sleep(500)
+        assertTrue("and once the work has ended", session.openVault?.isDecoy == true)
+        // Screen off in the decoy itself still locks it.
+        TestScreen.sleep()
+        Thread.sleep(1_500)
+        assertEquals("locks with the screen", null, session.openVault)
+        TestScreen.wake()
+    }
+
     /** A real backup under way must not keep running, or keep its notification up, in the decoy. */
     @Test
     fun aBackupStopsWhenTheDecoyOpens() {

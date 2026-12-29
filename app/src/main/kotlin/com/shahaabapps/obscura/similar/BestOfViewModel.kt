@@ -192,14 +192,45 @@ class BestOfViewModel @Inject constructor(
             }
         }
         val byId = files.associateBy { it.id }
-        val shortlist = BestLogic.ranked(judged).take(BestLogic.shortlistSize(ui.top)).map { c ->
+        val similar = HashMap<String, ByteArray>()
+        val alike = { a: BestLogic.Candidate, b: BestLogic.Candidate -> SimilarLogic.similarity(similar[a.id], similar[b.id]) }
+        suspend fun compare(some: List<BestLogic.Candidate>) = some.map { it.id }.chunked(BULK_CHUNK).forEach { ids ->
+            coroutineContext.ensureActive()
+            looks.vectors(ids).forEach { similar[it.id] = it.vector }
+        }
+        suspend fun look(some: List<BestLogic.Candidate>) = some.map { c ->
             coroutineContext.ensureActive()
             val pixels = pixels(vault, byId.getValue(c.id))
             c.copy(sharpness = pixels?.first, exposure = pixels?.second)
         }
-        val similar = shortlist.map { it.id }.chunked(BULK_CHUNK).flatMap { looks.vectors(it) }.associate { it.id to it.vector }
-        val picks = BestLogic.pick(BestLogic.ranked(shortlist), ui.top, spread = period.month == null) { a, b ->
-            SimilarLogic.similarity(similar[a.id], similar[b.id])
+        fun pick(from: List<BestLogic.Candidate>) = BestLogic.pick(BestLogic.ranked(from), ui.top, spread = period.month == null, alike = alike)
+
+        val order = BestLogic.ranked(judged)
+        val size = BestLogic.shortlistSize(ui.top)
+        var shortlist = look(order.take(size)).also { compare(it) }
+        var picks = pick(shortlist)
+        // Long bursts can take up the whole shortlist: look further down for something different.
+        if (picks.size < ui.top && order.size > size) {
+            // A few at a time, keeping only the looks of those that differ: a year can hold
+            // tens of thousands, and a lock must be able to stop this at any point.
+            var rounds = 0
+            val more = mutableListOf<BestLogic.Candidate>()
+            suspend fun again() {
+                shortlist = shortlist + look(more)
+                more.clear()
+                picks = pick(shortlist)
+                rounds++
+            }
+            for (some in order.drop(size).chunked(BULK_CHUNK)) {
+                compare(some)
+                val different = BestLogic.others(some, picks, size - more.size, alike)
+                val keep = different.mapTo(HashSet()) { it.id }
+                some.forEach { if (it.id !in keep) similar.remove(it.id) }
+                more += different
+                if (more.size >= size) again()
+                if (picks.size >= ui.top || rounds == MORE_ROUNDS) break
+            }
+            if (more.isNotEmpty()) again()
         }
         return ui.copy(files = picks.map { byId.getValue(it.id) }, total = files.size, read = read, working = false)
     }
@@ -215,5 +246,8 @@ class BestOfViewModel @Inject constructor(
 
     private companion object {
         const val REFRESH_EVERY = 40
+
+        /** How many more shortlists to look through when the first is mostly one scene. */
+        const val MORE_ROUNDS = 4
     }
 }

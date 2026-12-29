@@ -455,6 +455,7 @@ class ExportManager @Inject constructor(
                         running = false,
                         finished = true,
                         error = when {
+                            kept == 1 -> "1 copy of a file no longer in your vault could not be taken away. Delete it yourself, or export again."
                             kept > 0 -> "%,d copies of files no longer in your vault could not be taken away. Delete them yourself, or export again.".format(kept)
                             indexFailed -> "Every file was copied, but the list beside them could not be written."
                             else -> it.error

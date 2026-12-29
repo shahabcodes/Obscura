@@ -152,6 +152,34 @@ class BestOfJourneyTest {
         waitForPick(1, "cat again.jpg") // the next one of the burst takes its place
     }
 
+    /** A burst long enough to fill the whole shortlist doesn't hide the other picture of the year. */
+    @Test
+    fun aVeryLongBurstDoesNotHideTheRest() {
+        openFromHome()
+        chip("March")
+        waitForPick(1, "cat good.jpg")
+        waitForPick(2, "coffee bad.jpg")
+        runBlocking {
+            val database = session.openVault!!.database
+            val looks = database.embeddings()
+            // As the scan would have read them, without the minutes that takes.
+            suspend fun like(name: String, bytes: ByteArray, copy: String, takenAt: Long, favourite: Boolean) {
+                val from = database.files().all().single { it.name == name }.id
+                val id = put(bytes, copy, takenAt).id
+                looks.putIfPresent(id, looks.vector(from)!!)
+                looks.putClipIfPresent(id, looks.clipVector(from)!!)
+                if (favourite) database.files().setFavorite(id, true)
+            }
+            val cat = jpeg(sample("cat"))
+            repeat(130) { like("cat good.jpg", cat, "burst $it.jpg", at(2022, 4, 5) + it * 1_000L, favourite = true) }
+            like("coffee bad.jpg", spoiled("coffee"), "the other one.jpg", at(2022, 9, 1), favourite = false)
+        }
+        chip("2022")
+        chip("Whole year")
+        waitForPick(2, "the other one.jpg")
+        compose.waitUntilAtLeastOneExists(hasText("BEST 2 OF 131 · CHOSEN ON THIS PHONE"), 20_000)
+    }
+
     @Test
     fun theGalleryOpensTheMonthItIsAskedFor() {
         compose.onNodeWithText("Photos").performClick()

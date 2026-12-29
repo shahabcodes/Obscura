@@ -73,6 +73,31 @@ class BackupEngineTest {
         assertTrue(BackupEngine(v).verify(dest).ok)
     }
 
+    /** A drive that won't let go of a shredded file still gets everything new, and it is said. */
+    @Test
+    fun aShreddedFileThatWontGoDoesNotStopTheBackup() {
+        val v = vault()
+        val folder = temp.newFolder("usb")
+        BackupEngine(v).backup(FileBackupDir(folder), {}) { }
+        File(v, "blobs/ab/ab12").delete()
+        File(v, "blobs/ab/ab99").writeBytes(ByteArray(500) { 7 })
+        class Stubborn(val real: BackupDir) : BackupDir by real {
+            override fun directory(name: String): BackupDir = Stubborn(real.directory(name))
+            override fun child(name: String) = real.child(name)?.let(::wrap)
+            override fun list() = real.list().map(::wrap)
+            override fun delete(name: String) = if (name == "ab12") throw java.io.IOException("refused") else real.delete(name)
+            private fun wrap(node: BackupNode): BackupNode = object : BackupNode by node {
+                override fun asDirectory(): BackupDir = Stubborn(node.asDirectory())
+            }
+        }
+        val engine = BackupEngine(v)
+        val result = engine.backup(Stubborn(FileBackupDir(folder)), {}) { }
+        assertEquals(1, result.kept)
+        assertEquals(0, result.removed)
+        assertEquals(1, result.copied)
+        assertTrue(engine.verify(FileBackupDir(folder)).ok)
+    }
+
     @Test
     fun aHalfCopiedFileIsCopiedAgain() {
         val v = vault()

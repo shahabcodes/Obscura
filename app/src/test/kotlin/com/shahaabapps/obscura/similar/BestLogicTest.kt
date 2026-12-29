@@ -73,6 +73,18 @@ class BestLogicTest {
     }
 
     @Test
+    fun aShortlistOfOneSceneLeavesRoomForTheOthers() {
+        val scene = (1..30).map { photo("b$it", 0.9f - it / 100f) }
+        val others = (1..5).map { photo("o$it", 0.3f - it / 100f) }
+        val alike = { a: Candidate, b: Candidate -> if (a.id[0] == b.id[0] && a.id[0] == 'b') 0.95f else 0.1f }
+        val order = BestLogic.ranked(scene + others)
+        val picks = BestLogic.pick(order.take(10), 4, false, zone, alike)
+        assertEquals(listOf("b1"), picks.map { it.id })
+        assertEquals(listOf("o1", "o2", "o3"), BestLogic.others(order.drop(10), picks, 3, alike).map { it.id })
+        assertEquals(emptyList<Candidate>(), BestLogic.others(scene.drop(10), picks, 3, alike))
+    }
+
+    @Test
     fun aYearsPicksAreSpreadOverItsMonths() {
         val march = (1..40).map { photo("m$it", 0.5f + it / 100f, at(2024, 3, 1 + it % 28)) }
         val rest = (4..12).flatMap { m -> (1..5).map { photo("$m-$it", it / 100f, at(2024, m, it)) } }

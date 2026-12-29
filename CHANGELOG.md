@@ -23,6 +23,8 @@ section as the GitHub release notes.
 - "Export everything" to a drive that already holds another vault's export no longer replaces or removes those copies. It makes a folder of its own beside them, such as "Obscura export 2", and says so.
 - An export started again after a lock waits for the one that was cut off to finish letting go of a slow drive, so the old one can't take away a copy the new one has just made.
 - An export cut short while copying, even by the app being killed or the drive pulled out, still remembers the copies it hadn't come to, so copies of files you have since shredded are still taken away by the next one. One that can't be taken away is now said to be there.
+- The decoy no longer locks itself the first time you come back to it from another app or a folder picker, losing the copy you were saving. It happened when the screen had been off for only a moment while an export, import or photo scan was running in the real vault.
+- A backup no longer stops because the drive won't remove a file you have shredded. Everything new is still copied, and it says how many are left there, still encrypted.
 - With very large text or the phone sideways, Search's loading message no longer sits behind the tab bar.
 - Home's wide tiles grow with very large text instead of cutting it off.
 

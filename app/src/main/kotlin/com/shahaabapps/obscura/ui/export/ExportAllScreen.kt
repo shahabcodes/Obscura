@@ -206,8 +206,11 @@ private fun FinishedCard(
         }
         if (progress.removed > 0) {
             Text(
-                "%,d older copies were taken away, of files that are no longer in your vault."
-                    .format(progress.removed),
+                if (progress.removed == 1) {
+                    "1 older copy was taken away, of a file that is no longer in your vault."
+                } else {
+                    "%,d older copies were taken away, of files that are no longer in your vault.".format(progress.removed)
+                },
                 style = PrismType.body,
                 color = Prism.Muted,
             )

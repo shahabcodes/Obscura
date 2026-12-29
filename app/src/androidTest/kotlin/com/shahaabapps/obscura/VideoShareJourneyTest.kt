@@ -327,6 +327,14 @@ class VideoShareJourneyTest {
         val half = (stage.size.width * 0.4f).toInt()
         val (bx, by) = centreOnScreen(compose.onNodeWithContentDescription("Share").fetchSemanticsNode())
         TestScreen.shell("input swipe ${cx + half} $cy ${cx - half} $cy 150")
+        // The slide only moves while the test waits, so wait until the next clip fills more of the
+        // screen: before that, Share is rightly about the clip leaving. Read from the node itself,
+        // since asking for it anew would let the slide run to its end.
+        compose.waitUntil(5_000) {
+            var past = false
+            instrumentation.runOnMainSync { past = !stage.layoutInfo.isAttached || stage.positionOnScreen.x < -stage.size.width / 2f }
+            past
+        }
         TestScreen.shell("input tap $bx $by")
         Thread.sleep(1_500)
         compose.waitForIdle()

@@ -132,11 +132,7 @@ object BestLogic {
             Int.MAX_VALUE
         }
         val picked = mutableListOf<Candidate>()
-        fun repeats(c: Candidate) = picked.any { p ->
-            val score = alike(p, c)
-            val bar = if (kotlin.math.abs(p.takenAt - c.takenAt) <= BURST_MS) SAME_BURST else SAME_SHOT
-            score != null && score >= bar
-        }
+        fun repeats(c: Candidate) = picked.any { repeats(it, c, alike) }
         val perMonth = HashMap<YearMonth, Int>()
         val waiting = mutableListOf<Candidate>()
         for (c in ranked) {
@@ -156,6 +152,17 @@ object BestLogic {
         val place = ranked.withIndex().associate { (i, c) -> c.id to i }
         return picked.sortedBy { place.getValue(it.id) }
     }
+
+    /** True when the two are the same moment, so one of them is enough. */
+    private fun repeats(a: Candidate, b: Candidate, alike: (Candidate, Candidate) -> Float?): Boolean {
+        val score = alike(a, b)
+        val bar = if (kotlin.math.abs(a.takenAt - b.takenAt) <= BURST_MS) SAME_BURST else SAME_SHOT
+        return score != null && score >= bar
+    }
+
+    /** Those of [rest], at most [count], that show something none of [picked] does. */
+    fun others(rest: List<Candidate>, picked: List<Candidate>, count: Int, alike: (Candidate, Candidate) -> Float?): List<Candidate> =
+        rest.asSequence().filter { c -> picked.none { repeats(it, c, alike) } }.take(count).toList()
 
     /**
      * Between 0 and 1 by rank among those with a value; equal values share their place. The only

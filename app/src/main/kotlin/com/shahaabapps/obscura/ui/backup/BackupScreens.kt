@@ -186,6 +186,11 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
                         if (done.result.skipped > 0) append(", %,d shredded during the backup and left out".format(done.result.skipped))
                         append(". ")
                         append(if (done.verify.ok) "Every sealed file is on the drive at the right size." else "Run the backup again to finish it.")
+                        if (done.result.kept == 1) {
+                            append(" 1 shredded file could not be removed from the drive. It is still encrypted there.")
+                        } else if (done.result.kept > 1) {
+                            append(" %,d shredded files could not be removed from the drive. They are still encrypted there.".format(done.result.kept))
+                        }
                     },
                 )
             }
