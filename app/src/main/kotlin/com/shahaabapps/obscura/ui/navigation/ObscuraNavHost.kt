@@ -179,7 +179,9 @@ fun ObscuraNavHost(
     // Whenever the vault locks (auto-lock, screen off, lock button), drop every screen that
     // showed vault content and return to the lock screen. Nothing of the vault may sit behind
     // the lock screen, so where the user was is held separately rather than on the back stack.
-    LaunchedEffect(vaultState, current, covered) {
+    // Keyed on the entry, not only its route: Home left and shown again between two frames has the
+    // same route, and would otherwise stay up over a locked vault.
+    LaunchedEffect(vaultState, backStack?.id, covered) {
         val showsLock = vaultState is VaultState.Locked || (vaultState is VaultState.Unlocked && covered)
         if (showsLock && current != null && current !in Routes.lockedSafe) {
             navController.forgetTabs()
@@ -203,7 +205,7 @@ fun ObscuraNavHost(
                 )
             }
             setupGraph(navController)
-            unlockScreens(navController) { session.openVault?.isDecoy == true }
+            unlockScreens(navController, isOpen = { session.openVault != null && !session.covered.value }) { session.openVault?.isDecoy == true }
             composable(Routes.HOME) {
                 val home: HomeViewModel = hiltViewModel()
                 val gallery: GalleryViewModel = hiltViewModel()
@@ -408,15 +410,20 @@ private fun setupViewModel(navController: NavHostController, entry: NavBackStack
     return hiltViewModel(parent)
 }
 
-private fun NavGraphBuilder.unlockScreens(navController: NavHostController, isDecoy: () -> Boolean) {
+private fun NavGraphBuilder.unlockScreens(navController: NavHostController, isOpen: () -> Boolean, isDecoy: () -> Boolean) {
     /**
      * Back to where the user was when the vault locked, with home underneath so Back behaves.
      * Anywhere that no longer exists — a file since shredded, say — simply shows home.
      */
     val toHome: () -> Unit = {
-        navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
-        LastPlace.take(isDecoy())?.let { place ->
-            runCatching { navController.navigate(place) }
+        if (isOpen()) {
+            navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
+            LastPlace.take(isDecoy())?.let { place ->
+                runCatching { navController.navigate(place) }
+            }
+        } else {
+            // Locked again before this ran: a fresh lock screen, never an empty Home.
+            navController.navigate(Routes.UNLOCK) { popUpTo(0) { inclusive = true } }
         }
     }
     composable(Routes.UNLOCK) {

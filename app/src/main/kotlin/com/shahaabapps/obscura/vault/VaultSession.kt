@@ -462,6 +462,9 @@ class VaultSession @Inject constructor(
     /** Wipes keys from memory and closes the index. Safe to call at any time. */
     fun lock() = lockIf { true }
 
+    /** Locks [vault], but not another one opened since. */
+    internal fun lockOnly(vault: OpenVault) = lockIf { it === vault }
+
     /** Locks [vault] if it is still the open one and the lock screen still covers it. */
     internal fun lockCovered(vault: OpenVault) = lockIf { it === vault && _covered.value }
 

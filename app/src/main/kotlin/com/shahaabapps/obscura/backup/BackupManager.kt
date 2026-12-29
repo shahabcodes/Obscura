@@ -149,7 +149,7 @@ class BackupManager @Inject constructor(
         if (startService) ContextCompat.startForegroundService(context, Intent(context, BackupService::class.java))
         scope.launch {
             val outcome = try {
-                val engine = BackupEngine(vault.store.root)
+                val engine = BackupEngine(vault.store.root) { goOn(thisRun) }
                 if (!replaceOtherVault && engine.holdsOtherVault(destination)) {
                     BackupOutcome.OtherVaultThere
                 } else {

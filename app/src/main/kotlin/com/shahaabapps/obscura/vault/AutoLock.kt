@@ -44,6 +44,12 @@ class AutoLock @Inject constructor(
     private var awayInPicker = false
     private var lockPending = false
 
+    /**
+     * The vault the pending lock is for. If the other one (the decoy, or the real one after it)
+     * is unlocked meanwhile, the lock is settled: it must not close what the user just opened.
+     */
+    private var owedBy: OpenVault? = null
+
     /** The lock owed is one brief holds don't delay (screen off, or back after the delay). */
     private var pendingFromScreen = false
     private val lockNow = Runnable { requestLock() }
@@ -73,8 +79,7 @@ class AutoLock @Inject constructor(
         // Unlocked again over work still holding the vault: the user is back, the lock is settled.
         session.onUncovered = {
             onMain {
-                lockPending = false
-                pendingFromScreen = false
+                forgetPending()
                 screenWentOff = false
                 awaySince = 0L
             }
@@ -122,10 +127,18 @@ class AutoLock @Inject constructor(
         lockIfFree()
     }
 
+    private fun forgetPending() {
+        lockPending = false
+        pendingFromScreen = false
+        owedBy = null
+    }
+
     private fun lockIfFree() {
+        val vault = owedBy
+        if (lockPending && vault != null && session.openVault !== vault) forgetPending()
         // Only a picker left holding counts as nothing running, just as in [requestLock]: work that
         // finished while the picker was up must not leave the keys in memory behind it.
-        if (lockPending && holds == pickerHolds && (briefHolds == 0 || pendingFromScreen)) lockAndClear()
+        if (lockPending && holds == pickerHolds && (briefHolds == 0 || pendingFromScreen)) lockAndClear(only = vault)
     }
 
     /** True while a lock was requested but is waiting for work to finish. */
@@ -178,6 +191,7 @@ class AutoLock @Inject constructor(
         }
         if (holds > 0 || (briefHolds > 0 && !screen)) {
             lockPending = true
+            owedBy = session.openVault
             pendingFromScreen = pendingFromScreen || screen
             // Work holding the vault keeps its keys, but the vault itself is hidden now: the
             // lock screen goes up as it would have, and the real lock follows when the work ends.
@@ -187,15 +201,15 @@ class AutoLock @Inject constructor(
         }
     }
 
-    private fun lockAndClear() {
-        lockPending = false
+    /** Locks whatever is open, or just [only] when the lock was owed by that vault. */
+    private fun lockAndClear(only: OpenVault? = null) {
+        forgetPending()
         awayInPicker = false
-        pendingFromScreen = false
         screenWentOff = false
         // That stint away is settled: a vault opened later must not inherit it and lock on arrival.
         awaySince = 0L
         handler.removeCallbacks(lockNow)
-        session.lock()
+        if (only == null) session.lock() else session.lockOnly(only)
     }
 
     private fun onMain(block: () -> Unit) {

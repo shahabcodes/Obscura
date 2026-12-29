@@ -45,8 +45,10 @@ data class VerifyResult(val checked: Int, val missing: Int, val mismatched: Int)
  * Device-bound files (PIN and fingerprint data) are left out: they only work on this phone.
  * Blobs never change once written (each has a unique id), so an existing backup is updated by
  * copying only new blobs and removing ones that were shredded.
+ *
+ * [goOn] is asked throughout, even partway through a file, and throws to stop the copying.
  */
-class BackupEngine(private val vaultRoot: File) {
+class BackupEngine(private val vaultRoot: File, private val goOn: () -> Unit = {}) {
 
     /**
      * Writes or updates the backup inside [destination]/[FOLDER]. [checkpoint] must flush the
@@ -254,6 +256,7 @@ class BackupEngine(private val vaultRoot: File) {
         val buffer = ByteArray(256 * 1024)
         var total = 0L
         while (true) {
+            goOn()
             val n = input.read(buffer)
             if (n < 0) break
             output.write(buffer, 0, n)

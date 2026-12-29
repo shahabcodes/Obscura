@@ -11,10 +11,11 @@ section as the GitHub release notes.
 ## [0.24.2] - 2026-12-29
 
 ### Security
-- **An import can no longer carry on into the wrong vault.** If the decoy was opened while the real vault was still importing, the files left to import could be sealed into the decoy. An import now belongs to the vault it was started in and stops when that vault closes. A backup stops too when the other vault is opened, after the file it is copying.
+- **An import can no longer carry on into the wrong vault.** If the decoy was opened while the real vault was still importing, the files left to import could be sealed into the decoy. An import now belongs to the vault it was started in and stops when that vault closes. A backup stops too when the other vault is opened.
 - **The decoy vault no longer shows traces of the real one.** If Obscura was still running after the real vault was open, the decoy could show the real vault's last import, a finished backup, or a message in Settings saying the decoy had been set up, and briefly its album names. Locking now drops every tab, and each vault only sees its own imports, backups and exports.
 
 ### Fixed
+- Opening the other vault while an import or backup was still finishing could lock it again straight away, sometimes leaving a Home screen that said the vault was empty. No files were lost. It now stays open.
 - Search now shows that it's working: a loading indicator while photos are being read or looked through, and a moving bar while a new filter or order is applied. It no longer says "Nothing close" before every photo has been looked at.
 - Locking now also forgets how you searched. "Best looking" and "Top 10" could stay chosen when another vault was opened, and the last results stayed in memory, unseen.
 

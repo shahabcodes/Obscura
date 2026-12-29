@@ -174,6 +174,45 @@ class DecoySeesNothingOfTheRealVaultTest {
         assertEquals("no original offered for removal", 0, manager.deletableOriginals)
     }
 
+    /**
+     * The screen goes off during work in one vault, and the other is unlocked before that work has
+     * let go. The lock was owed by the first vault: it must not close the one just opened, nor
+     * leave an empty Home over a locked vault. A lock asked for after that still counts.
+     */
+    @Test
+    fun workLeftOverFromOneVaultDoesNotLockTheOther() {
+        val autoLock = fixture.entry.autoLock()
+        runBlocking { assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null)) }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 20_000)
+        autoLock.hold()
+        try {
+            TestScreen.sleep()
+            Thread.sleep(1_000)
+            assertTrue("covered while the work runs", session.covered.value)
+            TestScreen.wake()
+            compose.waitUntilAtLeastOneExists(hasText("Enter your passphrase."), 20_000)
+            compose.onNode(hasSetTextAction()).performTextInput(decoy)
+            compose.onNodeWithText("Unlock").performClick()
+            compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 20_000)
+        } finally {
+            autoLock.release()
+        }
+        Thread.sleep(1_500)
+        assertTrue("the decoy stays open", session.openVault?.isDecoy == true)
+        compose.onNodeWithText("SEALED ON THIS PHONE").assertExists()
+
+        // Screen off again, with work running: this lock is the decoy's own.
+        autoLock.hold()
+        TestScreen.sleep()
+        Thread.sleep(1_000)
+        autoLock.release()
+        Thread.sleep(1_500)
+        assertEquals("locks when its own work ends", null, session.openVault)
+        TestScreen.wake()
+        compose.waitUntilAtLeastOneExists(hasText("Enter your passphrase."), 20_000)
+    }
+
     /** A real backup under way must not keep running, or keep its notification up, in the decoy. */
     @Test
     fun aBackupStopsWhenTheDecoyOpens() {
