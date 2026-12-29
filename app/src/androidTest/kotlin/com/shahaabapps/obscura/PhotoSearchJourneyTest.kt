@@ -98,6 +98,31 @@ class PhotoSearchJourneyTest {
         wipe()
     }
 
+    /** The next vault opened may be the decoy, so nothing about how this one was searched stays. */
+    @Test
+    fun lockingForgetsHowItWasSearched() {
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Search the vault"), 5_000)
+        compose.onNodeWithContentDescription("Search the vault").performTextInput("cat")
+        compose.waitUntilAtLeastOneExists(hasText("IN YOUR PHOTOS · 1"), 60_000)
+        val best = hasText("Best looking")
+        compose.onNode(best).performClick()
+        compose.waitUntilAtLeastOneExists(best and androidx.compose.ui.test.isSelected(), 5_000)
+        compose.onNodeWithContentDescription("Home").performClick() // the Search tab is kept aside
+        compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 10_000)
+        instrumentation.runOnMainSync { entry.session().lock() }
+        compose.waitUntilAtLeastOneExists(hasText("Enter your passphrase."), 10_000)
+        compose.onNode(hasSetTextAction()).performTextInput(passphrase)
+        compose.onNodeWithText("Unlock").performClick()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Search"), 20_000)
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Search the vault"), 10_000)
+        compose.onNodeWithContentDescription("Search the vault").performTextInput("cat")
+        compose.waitUntilAtLeastOneExists(hasText("IN YOUR PHOTOS · 1"), 60_000)
+        compose.onNode(best and androidx.compose.ui.test.isSelected()).assertDoesNotExist()
+        compose.onNode(hasText("Best match") and androidx.compose.ui.test.isSelected()).assertExists()
+    }
+
     /** Something moves while photos are read and looked through, and nothing is ruled out early. */
     @Test
     fun aSearchShowsItIsLoadingUntilItIsDone() {

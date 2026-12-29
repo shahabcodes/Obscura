@@ -7,6 +7,8 @@ import com.shahaabapps.obscura.vault.OpenVault
 import com.shahaabapps.obscura.vault.VaultFile
 import com.shahaabapps.obscura.vault.VaultSession
 import com.shahaabapps.obscura.vault.VaultState
+import com.shahaabapps.obscura.vault.forgottenOn
+import com.shahaabapps.obscura.vault.gone
 import com.shahaabapps.obscura.vault.whileOpen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -17,7 +19,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -43,6 +44,10 @@ data class PhotoMatches(
     val read: Int = 0,
     val media: Int = 0,
     val failed: Boolean = false,
+    /** Which search this answers, to compare with [PhotoSearchViewModel.asked]; 0 when nothing was searched. */
+    val turn: Int = 0,
+    /** Found while photos were still being read, so one more search follows when that ends. */
+    val duringScan: Boolean = false,
 )
 
 /**
@@ -75,30 +80,49 @@ class PhotoSearchViewModel @Inject constructor(
     private val pixelLooks = java.util.concurrent.ConcurrentHashMap<String, Pair<Float, Float>>()
 
     private data class Options(val kinds: Set<com.shahaabapps.obscura.vault.FileKind>?, val order: LookLogic.Order, val top: Int?)
+    private data class Asked(val query: String, val state: VaultState, val reading: Boolean, val options: Options)
     private val options = combine(kinds, order, top) { k, o, t -> Options(k, o, t) }
 
     // Results are refreshed every so often while the scan reads more files, and when it ends.
     private val scanStep = indexer.progress.map { it.running to it.done / REFRESH_EVERY }.distinctUntilChanged()
 
-    /** True while a search is being worked out, a change of filter or order included. */
-    private val _searching = MutableStateFlow(false)
-    val searching: StateFlow<Boolean> = _searching
+    /** The search being worked out, or the last one: [matches] answers it once their turns agree. */
+    private val _asked = MutableStateFlow(0)
+    val asked: StateFlow<Int> = _asked
+    private var turns = 0
+
+    private val gone = session.gone()
+
+    init {
+        // The next vault opened may be the decoy: how this one was searched goes with the lock,
+        // and so does the text model.
+        viewModelScope.launch {
+            gone.collect { gone ->
+                if (gone) {
+                    query.value = ""
+                    kinds.value = null
+                    order.value = LookLogic.Order.MATCH
+                    top.value = null
+                    _asked.value = 0
+                    withContext(Dispatchers.Default) { releaseModel() }
+                }
+            }
+        }
+    }
 
     // Looked for again after an undo too: a search made since the shred never saw those files.
-    private val found = combine(query.debounce(350), session.state, scanStep, options, shredder.undone) { q, s, _, o, _ -> Triple(q, s, o) }
-        .mapLatest { (q, s, o) ->
+    private val found = combine(query.debounce(350), session.state, scanStep, options, shredder.undone) { q, s, step, o, _ -> Asked(q, s, step.first, o) }
+        .mapLatest { (q, s, reading, o) ->
             val vault = (s as? VaultState.Unlocked)?.vault
             val words = q.trim()
             if (vault == null) releaseModel()
             if (vault == null || words.length < MIN_LENGTH) {
+                _asked.value = 0
                 PhotoMatches(q)
             } else {
-                _searching.value = true
-                try {
-                    search(vault, q, words, o)
-                } finally {
-                    _searching.value = false
-                }
+                val turn = ++turns
+                _asked.value = turn
+                search(vault, q, words, o).copy(turn = turn, duringScan = reading)
             }
         }
 
@@ -120,7 +144,7 @@ class PhotoSearchViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PhotoMatches())
+        .stateIn(viewModelScope, forgottenOn(gone), PhotoMatches())
 
     private suspend fun search(vault: OpenVault, query: String, words: String, options: Options): PhotoMatches = try {
         val dao = vault.database.embeddings()

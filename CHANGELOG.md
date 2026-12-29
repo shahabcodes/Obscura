@@ -12,6 +12,7 @@ section as the GitHub release notes.
 
 ### Fixed
 - Search now shows that it's working: a loading indicator while photos are being read or looked through, and a moving bar while a new filter or order is applied. It no longer says "Nothing close" before every photo has been looked at.
+- Locking now also forgets how you searched. "Best looking" and "Top 10" could stay chosen when another vault was opened, and the last results stayed in memory, unseen.
 
 ## [0.24.1] - 2026-12-28
 

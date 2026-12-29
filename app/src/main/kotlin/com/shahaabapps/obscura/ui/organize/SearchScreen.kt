@@ -98,7 +98,7 @@ fun SearchScreen(
     val results by viewModel.results.collectAsStateWithLifecycle()
     val looks by photos.matches.collectAsStateWithLifecycle()
     val scan by photos.progress.collectAsStateWithLifecycle()
-    val searching by photos.searching.collectAsStateWithLifecycle()
+    val asked by photos.asked.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(query) { photos.query.value = query }
@@ -118,7 +118,10 @@ fun SearchScreen(
     }
     val pictures = kind.kinds == null || FileKind.PHOTO in kind.kinds!! || FileKind.VIDEO in kind.kinds!!
     val shownLooks = if (!pictures || looks.query != query) emptyList() else looks.files.filter { kind.kinds == null || it.kind in kind.kinds!! }
+    // Until the answer to the last search is in, counting the one that follows the end of a scan.
+    val searching = looks.turn != asked || (looks.duringScan && !scan.running)
     val looking = pictures && typing && (searching || scan.running || looks.query != query)
+    val unread = pictures && typing && looks.searched && looks.read < looks.media
     val picked by selection.ids.collectAsStateWithLifecycle()
     // Everything on screen a pick could be among: photo matches first, then names.
     val onScreen = remember(shownLooks, results.files) { (shownLooks + results.files).distinctBy { it.id } }
@@ -171,7 +174,7 @@ fun SearchScreen(
         }
         when {
             query.isBlank() -> Hint("Search runs inside the encrypted index on this phone. Type a name, or describe what's in a photo or video. Nothing is sent anywhere.")
-            results.searched && results.files.isEmpty() && shownLooks.isEmpty() && !looking ->
+            results.searched && results.files.isEmpty() && shownLooks.isEmpty() && !looking && !unread ->
                 EmptyState("No matches.", Modifier.verticalScroll(rememberScrollState()).padding(top = if (short) 0.dp else 12.dp, bottom = 100.dp), text = "Nothing sealed matches \"${query.trim()}\".", picture = !short)
             else -> LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 200.dp else 120.dp)) {
                 if (pictures && typing) {
@@ -261,8 +264,9 @@ private fun LooksHeader(looks: PhotoMatches, count: Int, scan: SimilarIndexer.Pr
             when {
                 !current -> "IN YOUR PHOTOS · LOOKING…"
                 looks.failed -> "IN YOUR PHOTOS · UNAVAILABLE"
-                // Not said until every photo has been looked at.
                 count == 0 && (scan.running || searching) -> "IN YOUR PHOTOS · LOOKING…"
+                // Not ruled out until every photo has been looked at.
+                count == 0 && looks.read < looks.media -> "IN YOUR PHOTOS · NOTHING YET"
                 count == 0 -> "IN YOUR PHOTOS · NOTHING CLOSE"
                 else -> "IN YOUR PHOTOS · %,d".format(count)
             },

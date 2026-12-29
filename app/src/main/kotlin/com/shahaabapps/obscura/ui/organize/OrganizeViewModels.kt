@@ -12,6 +12,8 @@ import com.shahaabapps.obscura.vault.VaultSession
 import com.shahaabapps.obscura.vault.VaultState
 import com.shahaabapps.obscura.vault.likePattern
 import com.shahaabapps.obscura.vault.OpenVault
+import com.shahaabapps.obscura.vault.forgottenOn
+import com.shahaabapps.obscura.vault.gone
 import com.shahaabapps.obscura.vault.whileOpen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -49,7 +51,7 @@ class SearchViewModel @Inject constructor(private val session: VaultSession) : V
         // What was searched for goes with the lock, however this screen is brought back: the
         // next vault opened may be the decoy.
         viewModelScope.launch {
-            combine(session.state, session.covered) { state, covered -> covered || state !is VaultState.Unlocked }
+            session.gone()
                 .collect { gone -> if (gone) { query.value = ""; kind.value = SearchKind.ALL } }
         }
     }
@@ -62,7 +64,7 @@ class SearchViewModel @Inject constructor(private val session: VaultSession) : V
                 SearchResults(q, k, files.filter { k.kinds == null || it.kind in k.kinds }, searched = true)
             }.whileOpen(SearchResults(q, k))
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
+        .stateIn(viewModelScope, forgottenOn(session.gone()), SearchResults())
 
     suspend fun thumbnail(file: VaultFile): Bitmap? = session.openVault?.thumbnails?.thumbnail(file)
 }
