@@ -44,6 +44,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
@@ -115,6 +116,7 @@ fun GalleryScreen(
     onImport: () -> Unit,
     onDuplicates: () -> Unit,
     onSplit: (List<String>) -> Unit = {},
+    onBest: (com.shahaabapps.obscura.similar.BestPeriod) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -287,7 +289,10 @@ fun GalleryScreen(
                         contentType = { if (it is GalleryEntry.Header) 0 else 1 },
                     ) { entry ->
                         when (entry) {
-                            is GalleryEntry.Header -> MonthHeader(entry)
+                            is GalleryEntry.Header -> MonthHeader(
+                                entry,
+                                onBest = { onBest(com.shahaabapps.obscura.similar.BestPeriod(entry.year.toInt(), entry.monthNumber)) }.takeIf { !selecting && entry.monthNumber > 0 },
+                            )
                             is GalleryEntry.Item -> MediaTile(
                                 file = entry.file,
                                 load = viewModel::thumbnail,
@@ -608,13 +613,22 @@ private fun MonthPill(header: GalleryEntry.Header?, modifier: Modifier) {
 }
 
 @Composable
-private fun MonthHeader(header: GalleryEntry.Header) {
+private fun MonthHeader(header: GalleryEntry.Header, onBest: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
         Text(header.month, style = PrismType.heading.copy(fontSize = PrismType.title.fontSize * 0.7f), color = Prism.Paper)
         Spacer(Modifier.width(8.dp))
         Text(header.year, style = PrismType.label, color = Prism.Muted, modifier = Modifier.padding(bottom = 3.dp))
         Spacer(Modifier.weight(1f))
         Text("%,d · %s".format(header.count, formatBytes(header.bytes)), style = PrismType.label, color = Prism.Muted, modifier = Modifier.padding(bottom = 3.dp))
+        if (onBest != null) {
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                Icons.Outlined.AutoAwesome,
+                contentDescription = "Best of ${header.month} ${header.year}",
+                tint = Prism.Sun,
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onBest).padding(6.dp).size(20.dp),
+            )
+        }
     }
 }
 

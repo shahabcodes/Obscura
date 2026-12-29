@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -138,6 +139,7 @@ fun SearchScreen(
     // files being picked, so the box and the options step aside until picking is done.
     val short = LocalConfiguration.current.screenHeightDp < 480
     val onlyFiles = selecting && short
+    val cramped = short || LocalConfiguration.current.fontScale >= 1.5f
     // More to a row where the screen is wide, or one row would fill the height of a short one.
     val perRow = if (LocalConfiguration.current.screenWidthDp >= 600) 8 else 4
     Column(Modifier.fillMaxSize().background(Prism.Ink).safeDrawingPadding().padding(horizontal = 16.dp)) {
@@ -179,10 +181,17 @@ fun SearchScreen(
             else -> LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 200.dp else 120.dp)) {
                 if (pictures && typing) {
                     if (!onlyFiles) {
-                        item(key = "looks-header") { LooksHeader(looks, shownLooks.size, scan, searching, query, photos) }
+                        item(key = "looks-header") {
+                            Column {
+                                // With large text, or sideways, there is only room for it above the rest. In the
+                                // same item, or the list would keep its place and leave it scrolled out of sight.
+                                if (cramped && looking && shownLooks.isEmpty()) Loading(if (scan.running) "Reading your photos…" else "Looking…", true)
+                                LooksHeader(looks, shownLooks.size, scan, searching, query, photos)
+                            }
+                        }
                         if (!short) item(key = "looks-options") { LooksOptions(order, top, photos) }
                     }
-                    if (looking && shownLooks.isEmpty()) {
+                    if (!cramped && looking && shownLooks.isEmpty()) {
                         item(key = "looks-loading") {
                             Loading(if (scan.running) "Reading your photos and videos. Matches show here as they're found." else "Looking through your photos and videos…", short)
                         }
@@ -233,15 +242,15 @@ fun SearchScreen(
 
 /** Something is being looked for and there is nothing to show yet. Waits a moment, so a quick search never flickers. */
 @Composable
-private fun Loading(text: String, short: Boolean) {
+internal fun Loading(text: String, short: Boolean) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(200)
         shown = true
     }
-    if (!shown) return
+    // Its place is kept from the start: a list may not look again at a row that began with no height.
     Row(
-        Modifier.fillMaxWidth().padding(vertical = if (short) 8.dp else 32.dp, horizontal = 4.dp),
+        Modifier.alpha(if (shown) 1f else 0f).fillMaxWidth().padding(vertical = if (short) 8.dp else 32.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -383,7 +392,7 @@ private fun KindChips(kind: SearchKind, onKind: (SearchKind) -> Unit, more: @Com
 }
 
 @Composable
-private fun OptionChip(label: String, on: Boolean, onClick: () -> Unit) {
+internal fun OptionChip(label: String, on: Boolean, onClick: () -> Unit) {
     Text(
         label,
         style = PrismType.label,
@@ -394,7 +403,7 @@ private fun OptionChip(label: String, on: Boolean, onClick: () -> Unit) {
     )
 }
 
-private fun badgeFor(file: VaultFile): String? = when (file.kind) {
+internal fun badgeFor(file: VaultFile): String? = when (file.kind) {
     FileKind.VIDEO -> "VIDEO"
     FileKind.GIF -> "GIF"
     else -> null

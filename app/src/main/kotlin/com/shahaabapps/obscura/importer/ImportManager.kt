@@ -106,9 +106,15 @@ class ImportManager @Inject constructor(
         synchronized(sealedSources) { sealedSources.clear() }
     }
 
+    /**
+     * Whether [vault] is being imported into. A batch cut off when the other vault was opened may
+     * still be letting go of a slow drive; it can do no more, so it is neither waited for nor told of.
+     */
+    fun isImporting(vault: OpenVault): Boolean = _progress.value.running && into === vault
+
     fun start(sources: List<ImportSource>, options: ImportOptions, startService: Boolean = true): Boolean {
-        if (_progress.value.running || sources.isEmpty()) return false
         val vault = session.openVault ?: return false
+        if (isImporting(vault) || sources.isEmpty()) return false
         synchronized(sealedSources) { sealedSources.clear() }
         into = vault
         val thisRun = ++run

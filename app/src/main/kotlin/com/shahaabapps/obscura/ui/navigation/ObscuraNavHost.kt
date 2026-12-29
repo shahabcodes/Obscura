@@ -75,6 +75,7 @@ object Routes {
     const val DOCUMENT = "document"
     const val ALBUM = "album"
     const val DUPLICATES = "duplicates"
+    const val BEST = "best"
     const val SPLIT = "split"
     const val VIDEOS = "videos"
     const val GIFS = "gifs"
@@ -236,6 +237,7 @@ fun ObscuraNavHost(
                     onReel = { id -> navController.navigate("${Routes.REEL}/$id") },
                     onImport = { navController.navigateToTab(Routes.IMPORT) },
                     onDuplicates = { navController.navigate(Routes.DUPLICATES) },
+                    onBest = { period -> navController.navigate("${Routes.BEST}?period=${period.key}") },
                     onSplit = { ids -> navController.navigate(Routes.SPLIT + Lineup.query(Lineup.put(ids))) },
                 )
             }
@@ -243,6 +245,17 @@ fun ObscuraNavHost(
                 com.shahaabapps.obscura.media.SplitScreen(
                     ids = heldLineup(entry).orEmpty(),
                     onBack = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
+                )
+            }
+            composable(
+                "${Routes.BEST}?period={period}",
+                arguments = listOf(androidx.navigation.navArgument("period") { defaultValue = "" }),
+            ) {
+                val gallery: GalleryViewModel = hiltViewModel()
+                com.shahaabapps.obscura.ui.organize.BestOfScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpen = { file, among -> navController.openFile(file, gallery, among) },
+                    onSplit = { ids -> navController.navigate(Routes.SPLIT + Lineup.query(Lineup.put(ids))) },
                 )
             }
             composable(Routes.DUPLICATES) { DuplicatesScreen(onBack = { navController.popBackStack() }) }

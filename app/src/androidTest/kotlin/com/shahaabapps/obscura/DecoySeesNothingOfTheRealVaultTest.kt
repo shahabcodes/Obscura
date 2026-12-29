@@ -238,6 +238,77 @@ class DecoySeesNothingOfTheRealVaultTest {
         }
     }
 
+    /** An export the lock cut short says so in its own vault, and nowhere else. */
+    @Test
+    fun aStoppedExportSaysSoOnlyInItsOwnVault() {
+        val exports = fixture.entry.exportManager()
+        runBlocking {
+            assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null))
+            repeat(40) { session.openVault!!.files.put(ByteArray(2_000_000) { i -> (i * it).toByte() }.inputStream(), com.shahaabapps.obscura.vault.IncomingFile("f$it.bin", "application/octet-stream", 1_700_000_000_000)) }
+        }
+        val folder = java.io.File(instrumentation.targetContext.cacheDir, "decoy-export").apply { deleteRecursively(); mkdirs() }
+        try {
+            scenario = ActivityScenario.launch(MainActivity::class.java)
+            compose.waitUntilAtLeastOneExists(hasText("SEALED ON THIS PHONE"), 20_000)
+            assertTrue(exports.exportEverything(com.shahaabapps.obscura.backup.FileBackupDir(folder), startService = false))
+            val end = System.currentTimeMillis() + 10_000
+            while (exports.progress.value.done < 1 && System.currentTimeMillis() < end) Thread.sleep(5)
+            assertTrue("never caught it running", exports.progress.value.running)
+            for ((phrase, says) in listOf(decoy to false, fixture.PASSPHRASE to true)) {
+                lockThenOpen(phrase)
+                assertEquals(!says, session.openVault!!.isDecoy)
+                tab("Settings")
+                compose.waitUntilAtLeastOneExists(hasText("Watching"), 10_000)
+                if (says) {
+                    compose.onNodeWithText("Export everything to a folder").performScrollTo().performClick()
+                    compose.waitUntilAtLeastOneExists(hasText("STOPPED"), 10_000)
+                } else {
+                    nowhere("Export everything")
+                    nowhere("STOPPED")
+                    tab("Home")
+                }
+            }
+        } finally {
+            exports.cancel()
+            exports.reset()
+            folder.deleteRecursively()
+        }
+    }
+
+    /** A batch cut off in the other vault doesn't stand in the way, or get mentioned. */
+    @Test
+    fun theDecoyCanImportWhileTheRealVaultsBatchIsStillLettingGo() {
+        runBlocking { assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null)) }
+        val letGo = java.util.concurrent.CountDownLatch(1)
+        val stuck = object : ImportSource {
+            override val displayName = "stuck.bin"
+            override val mimeType = "application/octet-stream"
+            override val lastModified: Long? = 1_700_000_000_000
+            override val sizeBytes: Long = 65_536
+            override fun deleteOriginal() = true
+            override fun open() = object : java.io.InputStream() {
+                override fun read(): Int { letGo.await(); return -1 }
+                override fun read(b: ByteArray, off: Int, len: Int): Int = read()
+            }
+        }
+        try {
+            assertTrue(manager.start(listOf(stuck), ImportOptions(), startService = false))
+            Thread.sleep(300)
+            instrumentation.runOnMainSync { session.lock() }
+            runBlocking { session.unlockWithPassphrase(decoy.toCharArray()) }
+            assertTrue(session.openVault!!.isDecoy)
+            assertTrue("refused because of the real vault's import", manager.start(listOf(Photo(fixture.jpeg())), ImportOptions(), startService = false))
+            val end = System.currentTimeMillis() + 10_000
+            while (manager.progress.value.running && System.currentTimeMillis() < end) Thread.sleep(20)
+            assertEquals(1, manager.progress.value.sealed)
+        } finally {
+            letGo.countDown()
+        }
+        Thread.sleep(500)
+        assertEquals("the old batch reported over the new one", 1, manager.progress.value.sealed)
+        assertEquals(1, runBlocking { session.openVault!!.database.files().count() })
+    }
+
     @Test
     fun aBackupIsOnlySeenFromItsOwnVault() {
         runBlocking { assertEquals(com.shahaabapps.obscura.vault.UnlockResult.Success, session.createDecoy(decoy.toCharArray(), null)) }

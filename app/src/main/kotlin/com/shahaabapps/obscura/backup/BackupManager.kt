@@ -138,7 +138,7 @@ class BackupManager @Inject constructor(
     fun backup(destination: BackupDir, replaceOtherVault: Boolean = false, startService: Boolean = true): Boolean {
         val vault = session.openVault ?: return false
         if (_state.value.running != null) return false
-        if (importManager.progress.value.running) {
+        if (importManager.isImporting(vault)) {
             _state.value = BackupState(outcome = BackupOutcome.Failed("Wait for the import to finish, then back up."), inDecoy = vault.isDecoy, ofVault = true)
             return false
         }

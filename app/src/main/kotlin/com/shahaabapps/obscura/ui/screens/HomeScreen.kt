@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Gif
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -101,10 +103,10 @@ fun HomeScreen(state: HomeUiState, onLock: () -> Unit, onOpen: (String) -> Unit)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(84.dp)
+                    .heightIn(min = 84.dp)
                     .prismBlock(Prism.Cobalt)
                     .clickable(role = Role.Button, onClick = { onOpen(Routes.GIFS) })
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(48.dp).prismBlock(Prism.Sun, 16), contentAlignment = Alignment.Center) {
@@ -119,13 +121,34 @@ fun HomeScreen(state: HomeUiState, onLock: () -> Unit, onOpen: (String) -> Unit)
             }
         }
 
+        // Always here, full or empty, so Home gives nothing away about which vault is open.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(84.dp)
+                .heightIn(min = 84.dp)
+                .prismBlock(Prism.Surface)
+                .clickable(role = Role.Button, onClick = { onOpen(Routes.BEST) })
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(48.dp).prismBlock(Prism.Sun, 16), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = Prism.Ink)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Best of", style = PrismType.heading, color = Prism.Paper)
+                Text("A MONTH OR A YEAR", style = PrismType.label, color = Prism.Muted)
+            }
+            Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = Prism.Paper)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 84.dp)
                 .prismBlock(Prism.Paper)
                 .clickable(role = Role.Button, onClick = { onOpen(Routes.DOCS) })
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(48.dp).prismBlock(Prism.Orange, 16), contentAlignment = Alignment.Center) {

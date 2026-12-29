@@ -44,6 +44,8 @@ object SimilarScanner {
         backingUp: () -> Boolean = { false },
         /** Told about each file as it's stored, with what was stored for it by Find similar's model. */
         onLooked: suspend (id: String, stored: ByteArray) -> Unit = { _, _ -> },
+        /** Files taken in this time are read before the others. */
+        first: LongRange? = null,
         onProgress: suspend (done: Int, total: Int) -> Unit,
     ) = withContext(Dispatchers.Default) {
         val dao = vault.database.embeddings()
@@ -51,6 +53,7 @@ object SimilarScanner {
         dao.dropOrphans()
         dao.dropClipOrphans()
         val pending = dao.pendingEither(SimilarLogic.VERSION_HEX, TextSearchLogic.VERSION_HEX)
+            .let { all -> if (first == null) all else all.sortedBy { it.takenAt !in first } }
         onProgress(0, pending.size)
         if (pending.isEmpty()) return@withContext
         Embedder(context).use { similar ->

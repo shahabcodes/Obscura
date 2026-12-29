@@ -50,6 +50,9 @@ data class ExportProgress(
     /** Which vault the copies come from. The other one never sees it. */
     val inDecoy: Boolean = false,
 ) {
+    /** Ended before it was done, which the user may not know if the vault locked. */
+    val cutShort: Boolean get() = finished && (cancelled || paused)
+
     val fraction: Float
         get() = when {
             bytesTotal > 0 -> (bytesDone.toFloat() / bytesTotal).coerceIn(0f, 1f)
@@ -81,12 +84,19 @@ class ExportManager @Inject constructor(
         // A lock of any kind stops an export at once, even mid-file.
         scope.launch {
             session.state.collect { state ->
-                if (state !is VaultState.Unlocked) {
+                val last = _progress.value
+                if (state is VaultState.NoVault) {
+                    // Deleted or wiped: what it was exporting is nothing to do with the next one.
+                    val ending = job
                     cancel()
-                } else if (!_progress.value.running) {
-                    // What a run did belongs to the vault it ran in. The figures stay up after
-                    // a lock, so the user can see what happened, and are cleared as the next
-                    // vault opens -- which may be the decoy, and it has no business seeing them.
+                    ending?.join()
+                    _progress.value = ExportProgress()
+                } else if (state !is VaultState.Unlocked) {
+                    cancel()
+                } else if (!last.running && !last.cutShort) {
+                    // A run that finished has had its say by the next unlock. One that was cut
+                    // short is kept until its own vault is open again, so that vault can say so;
+                    // the other vault never sees it (see [onlyOwn]).
                     _progress.value = ExportProgress()
                 }
             }

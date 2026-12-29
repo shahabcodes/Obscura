@@ -159,9 +159,23 @@ class VaultSession @Inject constructor(
     /** Called (on any thread) when unlocking takes the lock screen away from a [covered] vault. */
     @Volatile var onUncovered: (() -> Unit)? = null
 
+    /**
+     * How many times locking was asked for, open vault or not. An unlock takes about a second, and
+     * one that was asked for before the last lock (the screen went off meanwhile) must not open.
+     */
+    private var lockAsks = 0
+
+    private fun lockAsksNow(): Int = synchronized(changing) { lockAsks }
+
+    /** Locking was asked for while this vault was being opened. */
+    private class LockedMeanwhile : Exception("Obscura was locked before the vault had opened. Try again.")
+
     /** Puts the lock screen up over the open vault without closing it. */
     fun cover() {
-        if (openVault != null) _covered.value = true
+        synchronized(changing) {
+            lockAsks++
+            if (openVault != null) _covered.value = true
+        }
     }
 
     /** The store of whichever vault is open, or the real one while locked. */
@@ -412,12 +426,15 @@ class VaultSession @Inject constructor(
     }
 
     suspend fun unlockWithBiometric(authorizedCipher: Cipher): UnlockResult = withContext(Dispatchers.Default) {
+        val asked = lockAsksNow()
         val sealed = store.readBiometric() ?: return@withContext UnlockResult.Failed("Fingerprint unlock is not set up")
         try {
             val keys = QuickUnlock.unlockWithBiometric(sealed, store.readHeader().vaultId, authorizedCipher)
             lockout.recordSuccess()
-            openOrUncover(keys, store, isDecoy = false)
+            openOrUncover(keys, store, isDecoy = false, asked)
             UnlockResult.Success
+        } catch (e: LockedMeanwhile) {
+            UnlockResult.Failed(e.message.orEmpty())
         } catch (e: Exception) {
             UnlockResult.Failed("Fingerprint unlock failed. Use your PIN or passphrase.")
         }
@@ -460,7 +477,10 @@ class VaultSession @Inject constructor(
     }
 
     /** Wipes keys from memory and closes the index. Safe to call at any time. */
-    fun lock() = lockIf { true }
+    fun lock() {
+        synchronized(changing) { lockAsks++ }
+        lockIf { true }
+    }
 
     /** Locks [vault], but not another one opened since. */
     internal fun lockOnly(vault: OpenVault) = lockIf { it === vault }
@@ -555,6 +575,7 @@ class VaultSession @Inject constructor(
 
     private suspend fun attempt(wipeSecret: () -> Unit, unlock: () -> Pair<VaultKeys, Boolean>): UnlockResult =
         withContext(Dispatchers.Default) {
+            val asked = lockAsksNow()
             try {
                 val remaining = lockout.remainingMs()
                 if (remaining > 0) return@withContext UnlockResult.LockedOut(remaining)
@@ -564,10 +585,12 @@ class VaultSession @Inject constructor(
                     return@withContext failure()
                 }
                 lockout.recordSuccess()
-                openOrUncover(keys, if (decoy) decoyStore else store, decoy)
+                openOrUncover(keys, if (decoy) decoyStore else store, decoy, asked)
                 UnlockResult.Success
             } catch (e: DeviceKeyLostException) {
                 UnlockResult.Failed("PIN unlock was reset on this phone. Use your passphrase, then set a new PIN in Settings.")
+            } catch (e: LockedMeanwhile) {
+                UnlockResult.Failed(e.message.orEmpty())
             } catch (e: Exception) {
                 UnlockResult.Failed("The vault could not be opened: ${e.message}")
             } finally {
@@ -582,21 +605,26 @@ class VaultSession @Inject constructor(
      * same vault is simply shown again (its background work carries on); the other vault (the
      * decoy, or the real one from the decoy) closes the covered one first.
      */
-    private fun openOrUncover(keys: VaultKeys, target: VaultStore, isDecoy: Boolean) {
-        val already = openVault
-        if (already != null) {
-            if (already.store.root == target.root) {
+    private fun openOrUncover(keys: VaultKeys, target: VaultStore, isDecoy: Boolean, asked: Int) {
+        val uncovered = synchronized(changing) {
+            if (lockAsks != asked) {
                 keys.close()
-                _covered.value = false
-                onUncovered?.invoke()
-                return
+                throw LockedMeanwhile()
             }
-            lock()
+            (openVault?.store?.root == target.root).also { if (it) _covered.value = false }
         }
-        open(keys, target, isDecoy)
+        if (uncovered) {
+            keys.close()
+            onUncovered?.invoke()
+            return
+        }
+        // Closed to make way for the other one, which is not a lock being asked for.
+        lockIf { true }
+        open(keys, target, isDecoy, asked)
     }
 
-    private fun open(keys: VaultKeys, target: VaultStore, isDecoy: Boolean) {
+    /** [asked] is [lockAsks] from when the unlock began; null opens whatever was asked meanwhile. */
+    private fun open(keys: VaultKeys, target: VaultStore, isDecoy: Boolean, asked: Int? = null) {
         val dbKey = keys.deriveKey("index-db")
         val database = try {
             // Never two connections writing one index: a quick unlock waits for the lock to finish.
@@ -612,7 +640,20 @@ class VaultSession @Inject constructor(
         }
         target.clearTemp()
         val files = FileStore(target, keys.fileCipher, database.files())
-        val opened = VaultState.Unlocked(OpenVault(keys, database, files, ThumbnailStore(target, keys.fileCipher, files), dbKey, target, isDecoy))
-        synchronized(changing) { _state.value = opened }
+        val vault = OpenVault(keys, database, files, ThumbnailStore(target, keys.fileCipher, files), dbKey, target, isDecoy)
+        val closed = CountDownLatch(1)
+        val refused = synchronized(changing) {
+            val refuse = asked != null && lockAsks != asked
+            if (refuse) closing = closed else _state.value = VaultState.Unlocked(vault)
+            refuse
+        }
+        if (refused) {
+            try {
+                vault.close()
+            } finally {
+                closed.countDown()
+            }
+            throw LockedMeanwhile()
+        }
     }
 }

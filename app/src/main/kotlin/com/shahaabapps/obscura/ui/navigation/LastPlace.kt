@@ -48,7 +48,7 @@ object LastPlace {
     }
 
     /** The screens that show what is in the vault, and so are worth coming back to. */
-    private fun worthReturningTo(route: String) = route.substringBefore('/') in setOf(
+    private fun worthReturningTo(route: String) = route.substringBefore('/').substringBefore('?') in setOf(
         Routes.GALLERY,
         Routes.VIEWER,
         Routes.SIMILAR,
@@ -63,5 +63,6 @@ object LastPlace {
         Routes.DOCS,
         Routes.SEARCH,
         Routes.DUPLICATES,
+        Routes.BEST,
     )
 }

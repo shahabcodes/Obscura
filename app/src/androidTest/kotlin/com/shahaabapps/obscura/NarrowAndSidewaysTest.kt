@@ -13,6 +13,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
@@ -220,6 +223,58 @@ class NarrowAndSidewaysTest {
         val tabs = compose.onNode(hasContentDescription("Search") and isSelectable()).fetchSemanticsNode().boundsInRoot
         val text = compose.onNodeWithText("Nothing sealed matches", substring = true).fetchSemanticsNode().boundsInRoot
         assertTrue("the message ends at ${text.bottom}, the tabs start at ${tabs.top}", text.height > 0 && text.bottom <= tabs.top)
+    }
+
+    /** With double text on a narrow phone, and sideways, the loading message is above the tabs. */
+    @Test
+    fun searchSaysItIsLookingAboveTheTabsWithDoubleText() {
+        narrowWithLargeText("2.0")
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        loadingShowsAboveTheTabs()
+    }
+
+    @Test
+    fun searchSaysItIsLookingAboveTheTabsSideways() {
+        sideways()
+        loadingShowsAboveTheTabs()
+    }
+
+    private fun loadingShowsAboveTheTabs() {
+        // More to read than can be done before the message is measured.
+        runBlocking { repeat(150) { session.openVault!!.files.put(fixture.jpeg().inputStream(), IncomingFile("q$it.jpg", "image/jpeg", 1_700_000_100_000 + it)) } }
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Search"), 20_000)
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitUntilAtLeastOneExists(hasSetTextAction(), 10_000)
+        compose.onNode(hasSetTextAction()).performTextInput("a dog on the beach")
+        scenario!!.onActivity { it.window.insetsController!!.hide(android.view.WindowInsets.Type.ime()) }
+        val message = hasText("Reading your photos…")
+        compose.waitUntilAtLeastOneExists(message, 20_000)
+        val tabs = compose.onNode(hasContentDescription("Search") and isSelectable()).fetchSemanticsNode().boundsInRoot
+        compose.waitUntil(5_000) { compose.onAllNodes(message).fetchSemanticsNodes().any { it.boundsInRoot.height > 0 && it.boundsInRoot.bottom <= tabs.top } }
+    }
+
+    /** The best of a month can be reached and picked from however large the text. */
+    @Test
+    fun theBestOfAMonthFitsWithDoubleTextAndSideways() {
+        narrowWithLargeText("2.0")
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitUntilAtLeastOneExists(hasText("Best of"), 20_000)
+        compose.onNodeWithText("Best of").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) // the tabs float over it
+        val waiting = hasText("Reading your photos and videos", substring = true)
+        compose.waitUntil(20_000) { compose.onAllNodes(waiting).fetchSemanticsNodes().any { it.boundsInRoot.height > 0 } }
+        val first = hasContentDescription("Number 1,", substring = true)
+        compose.waitUntil(60_000) {
+            // Below the choices, however far down those reach.
+            runCatching { compose.onNode(androidx.compose.ui.test.hasScrollToKeyAction()).performScrollToNode(first) }.isSuccess
+        }
+        compose.onNode(androidx.compose.ui.test.hasScrollToKeyAction()).performScrollToIndex(0)
+        whole(compose.onNodeWithText("Best of").fetchSemanticsNode(), "the title")
+        whole(compose.onNodeWithText("All").fetchSemanticsNode(), "the kinds")
+        scenario!!.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        Thread.sleep(2_000)
+        compose.waitUntilAtLeastOneExists(hasText("Whole year"), 10_000)
+        compose.onNode(androidx.compose.ui.test.hasScrollToKeyAction()).performScrollToNode(first)
+        compose.onNode(first).assertExists()
     }
 
     /** The lock button cuts off a shared file at once, though the vault still has shredding to finish. */

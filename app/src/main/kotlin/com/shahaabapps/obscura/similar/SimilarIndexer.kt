@@ -95,10 +95,11 @@ class SimilarIndexer @Inject constructor(
 
     /**
      * Starts reading whatever [vault]'s index is missing, unless that is already happening.
+     * Files taken in the time [first] covers are read before the others.
      * [startService] is off only in tests, which have no notification to show.
      */
     @Synchronized
-    fun start(vault: OpenVault, startService: Boolean) {
+    fun start(vault: OpenVault, startService: Boolean, first: LongRange? = null) {
         if (job?.isActive == true && jobVault === vault) return
         job?.cancel()
         releaseHold?.invoke()
@@ -131,6 +132,7 @@ class SimilarIndexer @Inject constructor(
                     stillOpen = { session.openVault === vault },
                     backingUp = { backups.state.value.running != null },
                     onLooked = { id, stored -> _looked.emit(Looked(vault, id, stored)) },
+                    first = first,
                 ) { done, total ->
                     synchronized(this@SimilarIndexer) {
                         if (run == thisRun) _progress.update { it.copy(done = done, total = total) }

@@ -8,6 +8,18 @@ section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- **Best of a month or a year.** Obscura picks your best photos, videos and GIFs from any month or whole year, on this phone and with no internet. It looks for sharp, well lit pictures and moments worth keeping, gives your favourites a head start, shows one of each burst rather than ten, and spreads a year's picks over its months. Choose photos, videos or GIFs and the top 10 to 50, then open, share, or put them in an album. It's on Home, and beside each month in the gallery.
+
+### Security
+- Turning the screen off, or flipping the phone face down, in the second a vault is opening now stops it from opening. Before, it could open anyway and lock later.
+- The decoy no longer says "an import is already running" about an import that was cut off in the real vault.
+
+### Fixed
+- An export cut short when the vault locked now says so the next time that vault is opened.
+- With very large text or the phone sideways, Search's loading message no longer sits behind the tab bar.
+- Home's wide tiles grow with very large text instead of cutting it off.
+
 ## [0.24.2] - 2026-12-29
 
 ### Security

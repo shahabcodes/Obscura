@@ -55,7 +55,7 @@ data class GallerySettings(
 sealed interface GalleryEntry {
     val key: String
 
-    data class Header(val month: String, val year: String, val count: Int, val bytes: Long) : GalleryEntry {
+    data class Header(val month: String, val year: String, val count: Int, val bytes: Long, val monthNumber: Int = 0) : GalleryEntry {
         override val key get() = "h:$year-$month"
     }
 
@@ -147,6 +147,7 @@ object GalleryLogic {
                 year = month.year.toString(),
                 count = inMonth.size,
                 bytes = inMonth.sumOf { it.sizeBytes },
+                monthNumber = month.monthValue,
             )
             inMonth.forEach { entries += GalleryEntry.Item(it, position++) }
         }

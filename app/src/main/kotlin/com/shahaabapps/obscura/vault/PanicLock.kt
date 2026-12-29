@@ -126,7 +126,11 @@ class PanicLock @Inject constructor(
 
     /** Locks immediately. Exposed so tests can simulate the flip. */
     fun trigger() = main.post {
-        if (session.openVault == null) return@post
+        if (session.openVault == null) {
+            // One may be on its way open right now: it must not arrive after the flip.
+            session.lock()
+            return@post
+        }
         importManager.cancel()
         _panicked.value = true
         session.lock()

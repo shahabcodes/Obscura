@@ -151,7 +151,7 @@ class PhotoSearchViewModel @Inject constructor(
         val (vector, prompts) = modelLock.withLock {
             val m = model ?: ClipText(context).also { model = it }
             val q = if (options.order == LookLogic.Order.LOOKS) {
-                quality ?: (blend(m, GOOD_PHOTO) to blend(m, BAD_PHOTO)).also { quality = it }
+                quality ?: (PhotoTaste.good(m) to PhotoTaste.bad(m)).also { quality = it }
             } else {
                 null
             }
@@ -213,11 +213,7 @@ class PhotoSearchViewModel @Inject constructor(
             } else {
                 kotlin.coroutines.coroutineContext.ensureActive()
                 val stored = vault.database.embeddings().clipVector(m.id)
-                val model = stored?.let { s ->
-                    val good = TextSearchLogic.score(prompts.first, s)
-                    val bad = TextSearchLogic.score(prompts.second, s)
-                    if (good != null && bad != null) good - bad else null
-                }
+                val model = stored?.let { PhotoTaste.lean(prompts.first, prompts.second, it) }
                 val pixels = pixelLook(vault, file)
                 LookLogic.Signals(
                     m.id, m.score, model,
@@ -239,20 +235,7 @@ class PhotoSearchViewModel @Inject constructor(
         null
     }
 
-    private fun measure(id: String, bitmap: android.graphics.Bitmap): Pair<Float, Float> {
-        val side = 128
-        val small = android.graphics.Bitmap.createScaledBitmap(bitmap, side, (side * bitmap.height / bitmap.width.coerceAtLeast(1)).coerceAtLeast(1), true)
-        val w = small.width
-        val h = small.height
-        val argb = IntArray(w * h)
-        small.getPixels(argb, 0, w, 0, 0, w, h)
-        if (small !== bitmap) small.recycle()
-        val luma = IntArray(argb.size) { i ->
-            val p = argb[i]
-            ((p shr 16 and 0xFF) * 299 + (p shr 8 and 0xFF) * 587 + (p and 0xFF) * 114) / 1000
-        }
-        return (LookLogic.sharpness(luma, w, h) to LookLogic.exposure(luma)).also { pixelLooks[id] = it }
-    }
+    private fun measure(id: String, bitmap: android.graphics.Bitmap): Pair<Float, Float> = PhotoTaste.measure(bitmap).also { pixelLooks[id] = it }
 
     /** Locking lets go of the text model too, so nothing about past searches stays loaded. */
     private suspend fun releaseModel() = modelLock.withLock {
@@ -274,20 +257,6 @@ class PhotoSearchViewModel @Inject constructor(
         private const val PAGE = 400
         private const val REFRESH_EVERY = 40
         private const val CANDIDATES = 500
-
-        // Asked of the search model alongside the typed words, for "Best looking".
-        private val GOOD_PHOTO = listOf("a sharp, well lit, high quality photo", "a beautiful, professional photograph")
-        private val BAD_PHOTO = listOf("a blurry, dark, low quality photo", "a noisy, out of focus, badly lit photo")
-
-        /** The text model's vector for several phrasings of one idea, each counted equally. */
-        private fun blend(model: ClipText, phrases: List<String>): FloatArray {
-            val vectors = phrases.map { v ->
-                val e = model.embed(v)
-                val n = kotlin.math.sqrt(e.sumOf { (it * it).toDouble() }).toFloat().takeIf { it > 0f } ?: 1f
-                FloatArray(e.size) { e[it] / n }
-            }
-            return FloatArray(vectors[0].size) { i -> vectors.sumOf { it[i].toDouble() }.toFloat() / vectors.size }
-        }
 
         /** Every file whose picture matches [words] well enough, best first. */
         suspend fun candidates(vault: OpenVault, words: FloatArray, allowed: Set<String>? = null): List<SimilarLogic.Scored> {

@@ -262,6 +262,14 @@ interface FileDao {
     @Query("SELECT * FROM files ORDER BY takenAt DESC")
     fun observeAll(): Flow<List<VaultFile>>
 
+    /** When each photo, GIF and video was taken; again whenever any file changes. */
+    @Query("SELECT takenAt FROM files WHERE kind IN ('PHOTO', 'GIF', 'VIDEO')")
+    fun observeMediaTimes(): Flow<List<Long>>
+
+    /** Files of these kinds (by name, as stored) taken from [first] to [last], both included. */
+    @Query("SELECT * FROM files WHERE takenAt BETWEEN :first AND :last AND kind IN (:kinds)")
+    suspend fun mediaBetween(first: Long, last: Long, kinds: List<String>): List<VaultFile>
+
     @Query("SELECT kind, COUNT(*) AS count, COALESCE(SUM(sizeBytes), 0) AS bytes FROM files GROUP BY kind")
     fun observeTotals(): Flow<List<KindTotal>>
 
@@ -373,6 +381,13 @@ interface EmbeddingDao {
     /** Looks left behind by files that are gone (removed before this table existed, or mid-shred). */
     @Query("DELETE FROM embeddings WHERE id NOT IN (SELECT id FROM files)")
     suspend fun dropOrphans()
+
+    /** Both looks for a list of files; callers pass at most [BULK_CHUNK] ids at a time. */
+    @Query("SELECT * FROM clip_embeddings WHERE id IN (:ids)")
+    suspend fun clipVectors(ids: List<String>): List<ClipEmbedding>
+
+    @Query("SELECT * FROM embeddings WHERE id IN (:ids)")
+    suspend fun vectors(ids: List<String>): List<FileEmbedding>
 
     @Query("SELECT vector FROM clip_embeddings WHERE id = :id")
     suspend fun clipVector(id: String): ByteArray?
