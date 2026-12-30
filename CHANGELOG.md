@@ -6,7 +6,7 @@ All notable changes to Obscura are recorded here. The format follows
 matches `obscura.versionName` in `gradle.properties`; the release workflow publishes that
 section as the GitHub release notes.
 
-## [Unreleased]
+## [0.25.0] - 2026-12-30
 
 ### Added
 - **Best of a month or a year.** Obscura picks your best photos, videos and GIFs from any month or whole year, on this phone and with no internet. It looks for sharp, well lit pictures and moments worth keeping, gives your favourites a head start, shows one of each burst rather than ten, and spreads a year's picks over its months. Choose photos, videos or GIFs and the top 10 to 50, then open, share, or put them in an album. It's on Home, and beside each month in the gallery.
